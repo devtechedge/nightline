@@ -1,0 +1,142 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-display: var(--font-oxanium), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --font-oxanium: "Arial Narrow", "Impact", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --font-jakarta: "Segoe UI", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-jetbrains: ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
+  --nl-bg: #050811;
+  --nl-surface: rgba(8, 13, 25, 0.88);
+  --nl-surface-strong: rgba(10, 16, 30, 0.96);
+  --nl-border: rgba(148, 163, 184, 0.16);
+  --nl-cyan: #22d3ee;
+  --nl-amber: #f59e0b;
+  --nl-magenta: #e879f9;
+  --nl-red: #f43f5e;
+  --nl-emerald: #10b981;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--nl-bg);
+  font-family: var(--font-sans);
+  touch-action: none;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Overlay hover-reveal scrollbars on inner panes (html/body stay native) */
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body) {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body):hover,
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body):focus-within {
+  scrollbar-color: rgba(34, 211, 238, 0.55) transparent;
+}
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body)::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body)::-webkit-scrollbar-track {
+  background: transparent;
+}
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body)::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 3px;
+}
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body):hover::-webkit-scrollbar-thumb,
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body):focus-within::-webkit-scrollbar-thumb {
+  background: rgba(34, 211, 238, 0.55);
+}
+:where(main, section, aside, div, ul, ol, pre)::-webkit-scrollbar-button {
+  display: none;
+}
+
+/* Clean custom range input for garage and audio controls */
+input[type='range'].nl-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(148, 163, 184, 0.28);
+  outline: none;
+}
+input[type='range'].nl-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: #22d3ee;
+  border: 2px solid #050811;
+  cursor: pointer;
+}
+input[type='range'].nl-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: #22d3ee;
+  border: 2px solid #050811;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.hud-text-shadow {
+  text-shadow: 0 2px 12px rgba(2, 6, 18, 0.9), 0 0 2px rgba(2, 6, 18, 0.95);
+}
+
+.panel-surface {
+  background-color: var(--nl-surface);
+  border: 1px solid var(--nl-border);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+}
+
+.panel-surface-strong {
+  background-color: var(--nl-surface-strong);
+  border: 1px solid var(--nl-border);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+}
+
+/* Speed lines subtle vignette when boosting */
+.boost-vignette {
+  box-shadow: inset 0 0 120px rgba(34, 211, 238, 0.3);
+}
+
+.pursuit-vignette {
+  box-shadow: inset 0 0 110px rgba(244, 63, 94, 0.32);
+}
+
+.damaged-vignette {
+  box-shadow: inset 0 0 90px rgba(245, 158, 11, 0.25);
+}
