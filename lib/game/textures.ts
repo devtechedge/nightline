@@ -413,6 +413,7 @@ export function createBuildingFacadeTextures(
   map: THREE.CanvasTexture;
   emissiveMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
 } {
   const w = 512;
   const h = 1024;
@@ -433,108 +434,176 @@ export function createBuildingFacadeTextures(
   cRough.height = h;
   const rctx = cRough.getContext('2d')!;
 
+  const cBump = document.createElement('canvas');
+  cBump.width = w;
+  cBump.height = h;
+  const bctx = cBump.getContext('2d')!;
+
+  // Base architectural cladding with subtle concrete/anodized aluminum grain
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < 6500; i++) {
+    const shade = rand() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.05)';
+    ctx.fillStyle = shade;
+    ctx.fillRect(rand() * w, rand() * h, 3, 2);
+  }
 
   ectx.fillStyle = '#000000';
   ectx.fillRect(0, 0, w, h);
 
-  // Concrete / aluminum spandrels are matte
-  rctx.fillStyle = '#cfcfcf';
+  // Structural spandrels & piers are matte aluminum/concrete
+  rctx.fillStyle = '#d4d4d4';
   rctx.fillRect(0, 0, w, h);
 
-  // Curtain-wall architectural bays
+  // Raised spandrels & mullions in bumpMap (light = raised, dark = recessed glass!)
+  bctx.fillStyle = '#d8d8d8';
+  bctx.fillRect(0, 0, w, h);
+
+  // Subtle vertical exterior sky-reflection gradient across entire facade
+  const facadeGrad = ctx.createLinearGradient(0, 0, 0, h);
+  facadeGrad.addColorStop(0, 'rgba(148, 163, 184, 0.14)');
+  facadeGrad.addColorStop(0.5, 'rgba(30, 41, 59, 0.06)');
+  facadeGrad.addColorStop(1, 'rgba(15, 23, 42, 0.22)');
+  ctx.fillStyle = facadeGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Architectural curtain-wall bay grid
   const bayW = 32;
-  const floorH = 28;
-  for (let y = 16; y < h - 16; y += floorH) {
-    // Deep spandrel slab band
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-    ctx.fillRect(0, y + floorH - 9, w, 9);
+  const floorH = 24;
+  let floorIdx = 0;
+  for (let y = 12; y < h - 12; y += floorH) {
+    floorIdx += 1;
+    const isMechanicalFloor = floorIdx > 3 && floorIdx % 13 === 0;
 
-    const floorLitBias = rand() * 0.42 + 0.12;
-    const isMechanicalFloor = y > h * 0.12 && rand() < 0.06;
+    // Deep precast architectural spandrel cornice shadow line
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+    ctx.fillRect(0, y + floorH - 7, w, 7);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.fillRect(0, y + floorH - 8, w, 1);
 
-    for (let x = 6; x < w - 6; x += bayW) {
-      const winW = bayW - 6;
-      const winH = floorH - 11;
+    // Occasional office suite lighting (clusters of neighboring windows lit together like real floors!)
+    const suiteLitRoll = rand();
+    const floorLitBase = isMechanicalFloor ? 0 : suiteLitRoll < 0.24 ? 0.62 : suiteLitRoll < 0.58 ? 0.24 : 0.08;
+    let suiteLit = false;
+    let suiteRemaining = 0;
+    let suiteColor = '#ffe4b5';
 
-      // Glass panes have low roughness (glossy reflective night curtain wall)
-      rctx.fillStyle = '#242424';
+    for (let x = 4; x < w - 4; x += bayW) {
+      const winW = bayW - 5;
+      const winH = floorH - 8;
+
+      // Recessed glossy reflective glass bay in roughness + bump maps
+      rctx.fillStyle = '#181818';
       rctx.fillRect(x, y, winW, winH);
+      bctx.fillStyle = '#383838';
+      bctx.fillRect(x, y, winW, winH);
 
       if (isMechanicalFloor) {
-        ctx.fillStyle = '#0a0f19';
+        // Louvered dark HVAC intake slats
+        ctx.fillStyle = '#0c1118';
         ctx.fillRect(x, y, winW, winH);
+        ctx.fillStyle = 'rgba(100, 116, 139, 0.18)';
+        for (let ly = y + 2; ly < y + winH; ly += 4) {
+          ctx.fillRect(x, ly, winW, 1);
+        }
         continue;
       }
 
-      const r = rand();
-      if (r < floorLitBias) {
-        const tint =
-          r < 0.06
+      if (suiteRemaining <= 0) {
+        suiteLit = rand() < floorLitBase;
+        suiteRemaining = 2 + Math.floor(rand() * 4);
+        const cr = rand();
+        suiteColor =
+          cr < 0.05
             ? windowAccent
-            : r < 0.24
-              ? '#ffedd5'
-              : r < 0.36
-                ? '#fed7aa'
-                : '#dbeafe';
-        const intensity = 0.28 + rand() * 0.56;
+            : cr < 0.52
+              ? '#ffdfb0'
+              : cr < 0.78
+                ? '#fce8cf'
+                : cr < 0.92
+                  ? '#dbeafe'
+                  : '#fef3c7';
+      }
+      suiteRemaining -= 1;
 
-        // Subtle interior ceiling gradient inside window
+      if (suiteLit && rand() > 0.15) {
+        const intensity = 0.22 + rand() * 0.42;
+
+        // Realistic interior depth: bright fluorescent/tungsten ceiling fading down past furniture
         const wg = ctx.createLinearGradient(0, y, 0, y + winH);
-        wg.addColorStop(0, tint);
-        wg.addColorStop(0.55, tint);
-        wg.addColorStop(1, '#0d1526');
+        wg.addColorStop(0, suiteColor);
+        wg.addColorStop(0.45, suiteColor);
+        wg.addColorStop(0.88, '#1e2430');
+        wg.addColorStop(1, '#0b0f17');
         ctx.globalAlpha = intensity;
         ctx.fillStyle = wg;
         ctx.fillRect(x, y, winW, winH);
         ctx.globalAlpha = 1;
 
-        // Selective emissive map so lit interiors bloom subtly without lighting dark concrete
         const eg = ectx.createLinearGradient(0, y, 0, y + winH);
-        eg.addColorStop(0, tint);
-        eg.addColorStop(0.7, tint);
+        eg.addColorStop(0, suiteColor);
+        eg.addColorStop(0.58, suiteColor);
         eg.addColorStop(1, '#000000');
-        ectx.globalAlpha = intensity * 0.85;
+        ectx.globalAlpha = intensity * 0.72;
         ectx.fillStyle = eg;
         ectx.fillRect(x, y, winW, winH);
         ectx.globalAlpha = 1;
 
-        // Occasional window blinds / desk silhouette bar
-        if (rand() < 0.45) {
-          ctx.fillStyle = 'rgba(8,12,20,0.48)';
-          ctx.fillRect(x, y + winH * 0.62, winW, winH * 0.38);
-          ectx.fillStyle = 'rgba(0,0,0,0.68)';
-          ectx.fillRect(x, y + winH * 0.62, winW, winH * 0.38);
+        // Interior horizontal Venetian blinds or office desk silhouettes
+        const bRoll = rand();
+        if (bRoll < 0.35) {
+          ctx.fillStyle = 'rgba(10,14,22,0.52)';
+          ctx.fillRect(x, y, winW, winH * (0.28 + rand() * 0.25));
+          ectx.fillStyle = 'rgba(0,0,0,0.65)';
+          ectx.fillRect(x, y, winW, winH * 0.42);
+        } else if (bRoll < 0.65) {
+          ctx.fillStyle = 'rgba(8,10,16,0.55)';
+          ctx.fillRect(x, y + winH * 0.66, winW, winH * 0.34);
+          ectx.fillStyle = 'rgba(0,0,0,0.72)';
+          ectx.fillRect(x, y + winH * 0.66, winW, winH * 0.34);
         }
       } else {
-        // Dark reflective unlit window glass
+        // Dark reflective sky-tinted architectural glass bay
         const dg = ctx.createLinearGradient(x, y, x + winW, y + winH);
-        dg.addColorStop(0, '#0a1222');
-        dg.addColorStop(1, '#040812');
+        const hTint = 1 - y / h;
+        const rBase = Math.round(14 + hTint * 16);
+        const gBase = Math.round(22 + hTint * 24);
+        const bBase = Math.round(36 + hTint * 34);
+        dg.addColorStop(0, `rgb(${rBase + 8},${gBase + 10},${bBase + 14})`);
+        dg.addColorStop(1, `rgb(${Math.max(6, rBase - 6)},${Math.max(10, gBase - 6)},${Math.max(16, bBase - 8)})`);
         ctx.fillStyle = dg;
         ctx.fillRect(x, y, winW, winH);
       }
 
-      // Fine inner mullion divider
-      ctx.fillStyle = 'rgba(6, 10, 18, 0.72)';
+      // Fine vertical anodized inner glass mullion
+      ctx.fillStyle = 'rgba(10, 14, 22, 0.85)';
       ctx.fillRect(x + winW * 0.5 - 1, y, 2, winH);
+      bctx.fillStyle = '#c8c8c8';
+      bctx.fillRect(x + winW * 0.5 - 1, y, 2, winH);
     }
   }
 
-  // Vertical structural aluminum piers every 4 bays
-  ctx.fillStyle = 'rgba(20, 28, 42, 0.88)';
+  // Prominent vertical structural aluminum pilasters every 4 bays
   for (let x = 0; x < w; x += bayW * 4) {
-    ctx.fillRect(x - 2, 0, 5, h);
-    rctx.fillStyle = '#999999';
-    rctx.fillRect(x - 2, 0, 5, h);
+    ctx.fillStyle = 'rgba(30, 38, 52, 0.92)';
+    ctx.fillRect(x - 3, 0, 6, h);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.fillRect(x - 1, 0, 1, h);
+    rctx.fillStyle = '#888888';
+    rctx.fillRect(x - 3, 0, 6, h);
+    bctx.fillStyle = '#ffffff';
+    bctx.fillRect(x - 3, 0, 6, h);
   }
 
-  // Crisp glowing architectural crown band
+  // Subtle architectural cornice top band (clean instead of garish neon barcode)
   ctx.fillStyle = windowAccent;
-  ctx.fillRect(0, 6, w, 6);
+  ctx.globalAlpha = 0.55;
+  ctx.fillRect(0, 4, w, 4);
+  ctx.globalAlpha = 1;
   ectx.fillStyle = windowAccent;
-  ectx.fillRect(0, 6, w, 6);
+  ectx.globalAlpha = 0.65;
+  ectx.fillRect(0, 4, w, 4);
+  ectx.globalAlpha = 1;
 
   const map = new THREE.CanvasTexture(cMap);
   map.wrapS = THREE.RepeatWrapping;
@@ -550,7 +619,102 @@ export function createBuildingFacadeTextures(
   roughnessMap.wrapS = THREE.RepeatWrapping;
   roughnessMap.wrapT = THREE.RepeatWrapping;
 
-  return { map, emissiveMap, roughnessMap };
+  const bumpMap = new THREE.CanvasTexture(cBump);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+
+  return { map, emissiveMap, roughnessMap, bumpMap };
+}
+
+export function createStorefrontTexture(accentHex = '#f59e0b', seed = 7): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const w = 512;
+  const h = 128;
+  const rand = createSeededRand(seed * 4129 + 131);
+
+  const cMap = document.createElement('canvas');
+  cMap.width = w;
+  cMap.height = h;
+  const ctx = cMap.getContext('2d')!;
+
+  const cEmi = document.createElement('canvas');
+  cEmi.width = w;
+  cEmi.height = h;
+  const ectx = cEmi.getContext('2d')!;
+
+  ctx.fillStyle = '#141922';
+  ctx.fillRect(0, 0, w, h);
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, w, h);
+
+  // Granite colonnade pilasters + recessed glowing ground-floor retail shop windows
+  const shopCount = 4;
+  const shopW = w / shopCount;
+  for (let i = 0; i < shopCount; i++) {
+    const sx = i * shopW + 10;
+    const sw = shopW - 20;
+    const isLit = rand() > 0.22;
+    const col = i % 3 === 0 ? '#ffe0b2' : i % 3 === 1 ? '#f8e8d0' : '#bae6fd';
+
+    // Fascia sign band above storefront glass
+    ctx.fillStyle = isLit ? (i % 2 === 0 ? accentHex : '#1e293b') : '#0f141d';
+    ctx.fillRect(sx, 14, sw, 20);
+    if (isLit && i % 2 === 0) {
+      ectx.fillStyle = accentHex;
+      ectx.globalAlpha = 0.72;
+      ectx.fillRect(sx + 6, 17, sw - 12, 14);
+      ectx.globalAlpha = 1;
+    }
+    // Shop logo bar
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fillRect(sx + 16, 21, sw * 0.55, 6);
+
+    // Tall ground-floor glass window display
+    const wy = 42;
+    const wh = 76;
+    if (isLit) {
+      const wg = ctx.createLinearGradient(0, wy, 0, wy + wh);
+      wg.addColorStop(0, col);
+      wg.addColorStop(0.55, col);
+      wg.addColorStop(1, '#272b36');
+      ctx.globalAlpha = 0.68;
+      ctx.fillStyle = wg;
+      ctx.fillRect(sx, wy, sw, wh);
+      ctx.globalAlpha = 1;
+
+      const eg = ectx.createLinearGradient(0, wy, 0, wy + wh);
+      eg.addColorStop(0, col);
+      eg.addColorStop(0.7, col);
+      eg.addColorStop(1, '#11151d');
+      ectx.globalAlpha = 0.45;
+      ectx.fillStyle = eg;
+      ectx.fillRect(sx, wy, sw, wh);
+      ectx.globalAlpha = 1;
+    } else {
+      ctx.fillStyle = '#0c121d';
+      ctx.fillRect(sx, wy, sw, wh);
+    }
+
+    // Storefront vertical mullions & doorway frame
+    ctx.fillStyle = '#11151d';
+    ctx.fillRect(sx + sw * 0.34, wy, 3, wh);
+    ctx.fillRect(sx + sw * 0.66, wy, 3, wh);
+    ctx.fillRect(sx, wy + wh * 0.25, sw, 2);
+  }
+
+  const map = new THREE.CanvasTexture(cMap);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.ClampToEdgeWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const emissiveMap = new THREE.CanvasTexture(cEmi);
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.ClampToEdgeWrapping;
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+
+  return { map, emissiveMap };
 }
 
 export function createBillboardTexture(
@@ -720,17 +884,27 @@ export function createGarageFloorTexture(): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#090d16';
+  ctx.fillStyle = '#1b222e';
   ctx.fillRect(0, 0, size, size);
 
-  // Brushed dark concrete micro-speckle
-  for (let i = 0; i < 6500; i++) {
-    const v = 10 + Math.floor(rand() * 14);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
+  // Polished epoxy concrete micro-aggregate
+  for (let i = 0; i < 8500; i++) {
+    const v = 24 + Math.floor(rand() * 24);
+    ctx.fillStyle = `rgb(${v},${v + 4},${v + 9})`;
     ctx.fillRect(rand() * size, rand() * size, 2, 2);
   }
 
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+  // Subtle worn dark concrete panel shading
+  for (let py = 0; py < size; py += 128) {
+    for (let px = 0; px < size; px += 128) {
+      const shade = rand() * 0.08;
+      ctx.fillStyle = rand() > 0.5 ? `rgba(255,255,255,${shade})` : `rgba(0,0,0,${shade})`;
+      ctx.fillRect(px, py, 128, 128);
+    }
+  }
+
+  // Clean architectural tile expansion joints
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
   ctx.lineWidth = 2;
   for (let i = 0; i <= size; i += 64) {
     ctx.beginPath();
@@ -750,3 +924,55 @@ export function createGarageFloorTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+export function createLampHaloTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 1, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 1.0)');
+  grad.addColorStop(0.18, 'rgba(255, 255, 255, 0.65)');
+  grad.addColorStop(0.45, 'rgba(255, 255, 255, 0.18)');
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createLightShaftTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  // Vertical atmospheric fade (strong near bulb top, smoothly fading out toward road)
+  const vGrad = ctx.createLinearGradient(0, 0, 0, h);
+  vGrad.addColorStop(0, 'rgba(255,255,255,0.42)');
+  vGrad.addColorStop(0.22, 'rgba(255,255,255,0.16)');
+  vGrad.addColorStop(0.65, 'rgba(255,255,255,0.04)');
+  vGrad.addColorStop(1, 'rgba(255,255,255,0.0)');
+  ctx.fillStyle = vGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Multiply soft horizontal bell-curve mask so zero sharp triangle side edges exist
+  ctx.globalCompositeOperation = 'destination-in';
+  const hGrad = ctx.createLinearGradient(0, 0, w, 0);
+  hGrad.addColorStop(0, 'rgba(0,0,0,0)');
+  hGrad.addColorStop(0.26, 'rgba(0,0,0,0.55)');
+  hGrad.addColorStop(0.5, 'rgba(0,0,0,1)');
+  hGrad.addColorStop(0.74, 'rgba(0,0,0,0.55)');
+  hGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = hGrad;
+  ctx.fillRect(0, 0, w, h);
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+

@@ -496,18 +496,16 @@ export function buildVehicleMesh(
         yBot += Math.pow((zNorm - 0.72) / 0.28, 1.6) * 0.14;
       }
 
-      // Top shoulder/beltline/hood/deck profile
-      let yTop = sillY + lowerH * 1.04;
+      // Top shoulder/beltline/hood/deck profile (keep fender line smoothly above front wheel arch crest!)
+      let yTop = sillY + lowerH * 1.06;
       if (zNorm < -0.32) {
-        // Sloped aerodynamic hood crest dropping smoothly to front nose
         const t = (-zNorm - 0.32) / 0.68;
-        const drop = Math.pow(t, 1.35) * (0.48 + g.hoodSlope * 0.14);
-        yTop = sillY + lowerH * (1.04 - drop);
+        const drop = Math.pow(t, 1.55) * (0.36 + g.hoodSlope * 0.1);
+        yTop = sillY + lowerH * (1.06 - drop);
       } else if (zNorm > 0.42) {
-        // Muscular rising rear haunch curving cleanly to tail decklid
         const t = (zNorm - 0.42) / 0.58;
-        const hump = Math.sin(t * Math.PI * 0.85) * 0.14;
-        yTop = sillY + lowerH * (1.04 + hump - t * 0.1);
+        const hump = Math.sin(t * Math.PI * 0.85) * 0.13;
+        yTop = sillY + lowerH * (1.06 + hump - t * 0.08);
       }
 
       // Plan-view width: tapered aerodynamic nose, flared fenders over axles, sculpted concave door waist!
@@ -567,14 +565,15 @@ export function buildVehicleMesh(
           y += (1 - xFrac * xFrac) * 0.055;
         }
 
-        // Carve crisp circular wheel-well clearance pockets around front & rear axles
+        // Carve crisp circular wheel-well clearance pockets strictly below the hood crest
         for (const ax of [-wbHalf, wbHalf]) {
           const dz = z - ax;
           const dy = y - wheelR;
           const d = Math.hypot(dz, dy);
-          if (d < archR * 1.08 && Math.abs(x) > trackHalf * 0.52) {
-            const blend = 1 - Math.max(0, Math.min(1, (d - archR * 0.85) / (archR * 0.23)));
-            x *= 1 - blend * 0.48;
+          if (y < wheelR + archR * 0.72 && d < archR * 1.04 && Math.abs(x) > trackHalf * 0.56) {
+            const blend = 1 - Math.max(0, Math.min(1, (d - archR * 0.84) / (archR * 0.2)));
+            const hFade = Math.max(0, Math.min(1, (wheelR + archR * 0.72 - y) / (archR * 0.28)));
+            x *= 1 - blend * hFade * 0.42;
           }
         }
 
@@ -630,25 +629,25 @@ export function buildVehicleMesh(
   chassisMesh.receiveShadow = true;
   bodyGroup.add(chassisMesh);
 
-  // Dark deep wheel-well arch liners + sculpted painted widebody fender lips around all 4 wheels
+  // Dark deep wheel-well arch liners kept strictly BELOW hood/fender crest + painted widebody fender lips
   for (const ax of [-wbHalf, wbHalf]) {
     for (const side of [-1, 1]) {
       const drum = new THREE.Mesh(
-        new THREE.CylinderGeometry(archR * 0.97, archR * 0.97, g.wheelWidth * 0.95, 22, 1, true),
+        new THREE.CylinderGeometry(wheelR * 1.01, wheelR * 1.01, g.wheelWidth * 0.82, 22, 1, true),
         darkTrimMat,
       );
       drum.rotation.z = Math.PI / 2;
-      drum.position.set(side * (trackHalf * 0.82), wheelR, ax);
+      drum.position.set(side * (trackHalf * 0.74), wheelR * 0.96, ax);
       bodyGroup.add(drum);
 
       // Flared sculpted fender over-arch lip (expands with bodyKit upgrades!)
-      const flareW = 0.068 + customization.bodyKit * 0.04;
+      const flareW = 0.056 + customization.bodyKit * 0.036;
       const flare = new THREE.Mesh(
-        new THREE.TorusGeometry(archR * 1.01, flareW, 10, 24, Math.PI),
+        new THREE.TorusGeometry(archR * 0.99, flareW, 10, 24, Math.PI),
         customization.bodyKit >= 2 ? carbonMat : bodyPaintMat,
       );
       flare.rotation.y = Math.PI / 2;
-      flare.position.set(side * (bodyW * 0.472 + customization.bodyKit * 0.015), wheelR, ax);
+      flare.position.set(side * (bodyW * 0.478 + customization.bodyKit * 0.015), wheelR * 0.98, ax);
       bodyGroup.add(flare);
     }
   }
@@ -662,14 +661,14 @@ export function buildVehicleMesh(
     bodyGroup.add(hoodVent);
   }
 
-  // 2. Smooth Parametric Fastback Cabin Greenhouse (continuous curved wrap-around glass + tumblehome)
+  // 2. Smooth Parametric Fastback Cabin Greenhouse (sleek low wide exotic coupe proportions)
   const cHalf = g.cabinLength * 0.56;
-  const cabinBaseY = sillY + lowerH * 0.96;
-  const roofH = g.cabinHeight * 0.94;
-  const rakeFront = g.archetype === 'hypercar' || g.archetype === 'supercar' ? 0.82 : 0.62;
-  const rakeRear = g.archetype === 'muscle' || g.archetype === 'jdm' || g.archetype === 'gt' ? 0.82 : 0.58;
-  const cabinW = bodyW * 0.8;
-  const tumblehome = 0.74;
+  const cabinBaseY = sillY + lowerH * 0.97;
+  const roofH = g.cabinHeight * 0.8;
+  const rakeFront = g.archetype === 'hypercar' || g.archetype === 'supercar' ? 0.86 : 0.68;
+  const rakeRear = g.archetype === 'muscle' || g.archetype === 'jdm' || g.archetype === 'gt' ? 0.86 : 0.64;
+  const cabinW = bodyW * 0.84;
+  const tumblehome = 0.72;
 
   const buildSmoothCabinGlass = (): THREE.BufferGeometry => {
     const nz = 20;
@@ -817,75 +816,78 @@ export function buildVehicleMesh(
     bodyGroup.add(wiper);
   }
 
-  // 3. Carbon Fiber Front Aero Splitter + Side Canards + Side Skirts
-  const splitterDepth = 0.24 + customization.frontBumper * 0.1;
-  const splitter = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 1.04, 0.055, splitterDepth), carbonMat);
-  splitter.position.set(0, sillY + 0.015, -halfL - splitterDepth * 0.18);
+  // 3. Low-Profile Carbon Fiber Front Aero Splitter + Side Skirts (seated flush against lower nose chin!)
+  const splitterDepth = 0.18 + customization.frontBumper * 0.06;
+  const splitter = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.8, 0.045, splitterDepth), carbonMat);
+  splitter.position.set(0, sillY + 0.105, -halfL + 0.24 - splitterDepth * 0.2);
   bodyGroup.add(splitter);
 
   for (const side of [-1, 1]) {
-    // Vertical splitter endplates / dive-plane canards
-    const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.18, 0.26), carbonMat);
-    endplate.position.set(side * (bodyW * 0.51), sillY + 0.09, -halfL - 0.02);
+    // Subtle corner splitter winglets integrated directly against lower bumper edge
+    const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.065, 0.14), carbonMat);
+    endplate.position.set(side * (bodyW * 0.4), sillY + 0.12, -halfL + 0.25);
     bodyGroup.add(endplate);
 
-    // Sculpted carbon side skirts with rear winglet
+    // Sculpted carbon side skirts
     const skirtLen = g.wheelbase - archR * 1.9;
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.14 + customization.sideSkirts * 0.03, 0.065, skirtLen), carbonMat);
-    skirt.position.set(side * (bodyW * 0.495), sillY + 0.025, 0);
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.095 + customization.sideSkirts * 0.022, 0.052, skirtLen), carbonMat);
+    skirt.position.set(side * (bodyW * 0.478), sillY + 0.048, 0);
     bodyGroup.add(skirt);
   }
 
-  // 4. Hyper-Detailed Front Fascia (Honeycomb Mesh Grille + Side Intakes + Quad LED Projectors)
-  const grilleRecess = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.58, 0.24, 0.12), grilleMat);
-  grilleRecess.position.set(0, sillY + lowerH * 0.28, -halfL - 0.03);
+  // 4. Hyper-Detailed Front Fascia (tucked flush into nose curvature!)
+  const grilleRecess = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.46, 0.2, 0.1), grilleMat);
+  grilleRecess.position.set(0, sillY + lowerH * 0.32, -halfL + 0.05);
   bodyGroup.add(grilleRecess);
 
   for (const side of [-1, 1]) {
     // Side brake-cooling air curtain intakes
-    const intake = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.16, 0.2, 0.1), grilleMat);
-    intake.position.set(side * bodyW * 0.36, sillY + lowerH * 0.28, -halfL + 0.02);
+    const intake = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.12, 0.16, 0.09), grilleMat);
+    intake.position.set(side * bodyW * 0.3, sillY + lowerH * 0.32, -halfL + 0.11);
     bodyGroup.add(intake);
 
     // Recessed smoked headlight bezel housing
-    const hlX = side * bodyW * 0.32;
-    const hlY = sillY + lowerH * 0.58;
-    const bezel = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.26, 0.12, 0.14), darkTrimMat);
-    bezel.position.set(hlX, hlY, -halfL + 0.04);
+    const hlX = side * bodyW * 0.27;
+    const hlY = sillY + lowerH * 0.62;
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.2, 0.1, 0.1), darkTrimMat);
+    bezel.position.set(hlX, hlY, -halfL + 0.12);
     bodyGroup.add(bezel);
 
     // Sharp glowing L-shaped DRL LED blade
-    const drl = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.24, 0.026, 0.06), drlWhiteMat);
-    drl.position.set(hlX, hlY - 0.038, -halfL - 0.025);
+    const drl = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.18, 0.022, 0.04), drlWhiteMat);
+    drl.position.set(hlX, hlY - 0.032, -halfL + 0.07);
     bodyGroup.add(drl);
 
     // Dual crisp LED projector optics
-    for (const px of [-0.055, 0.055]) {
-      const proj = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.055, 0.05), projectorMat);
-      proj.position.set(hlX + side * px, hlY + 0.015, -halfL - 0.028);
+    for (const px of [-0.044, 0.044]) {
+      const proj = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.046, 0.035), projectorMat);
+      proj.position.set(hlX + side * px, hlY + 0.012, -halfL + 0.068);
       bodyGroup.add(proj);
     }
 
     // Amber side marker accent
-    const marker = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.032, 0.12), amberMat);
-    marker.position.set(side * (bodyW * 0.47), sillY + lowerH * 0.44, -halfL + 0.32);
+    const marker = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.028, 0.11), amberMat);
+    marker.position.set(side * (bodyW * 0.455), sillY + lowerH * 0.46, -halfL + 0.36);
     bodyGroup.add(marker);
   }
 
-  // 5. Sculpted Rear Fascia (Smoked 3D OLED Tailbar, Multi-Strake Carbon Diffuser, Burnt-Ti Exhausts)
-  const rearDeckRecess = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.88, 0.24, 0.12), darkTrimMat);
-  rearDeckRecess.position.set(0, sillY + lowerH * 0.68, halfL - 0.01);
+  // 5. Sculpted Rear Fascia (Smoked Bezel + Precision Dual-Blade OLED Tailbar + Carbon Diffuser)
+  const rearDeckRecess = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.86, 0.18, 0.1), darkTrimMat);
+  rearDeckRecess.position.set(0, sillY + lowerH * 0.68, halfL + 0.01);
   bodyGroup.add(rearDeckRecess);
 
-  // Full-width crisp glowing OLED taillight bar + twin outer blade lenses
-  const tailBar = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.84, 0.058, 0.065), tailLightMat);
-  tailBar.position.set(0, sillY + lowerH * 0.72, halfL + 0.045);
+  // Sleek precision thin horizontal OLED taillight bar recessed inside dark smoked bezel
+  const tailBar = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.78, 0.028, 0.035), tailLightMat);
+  tailBar.position.set(0, sillY + lowerH * 0.7, halfL + 0.062);
   bodyGroup.add(tailBar);
 
   for (const side of [-1, 1]) {
-    const tailCorner = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.22, 0.11, 0.08), tailLightMat);
-    tailCorner.position.set(side * bodyW * 0.31, sillY + lowerH * 0.72, halfL + 0.038);
+    const tailCorner = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.18, 0.062, 0.042), tailLightMat);
+    tailCorner.position.set(side * bodyW * 0.32, sillY + lowerH * 0.695, halfL + 0.06);
     bodyGroup.add(tailCorner);
+    const tailAccent = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.12, 0.022, 0.045), amberMat);
+    tailAccent.position.set(side * bodyW * 0.32, sillY + lowerH * 0.64, halfL + 0.062);
+    bodyGroup.add(tailAccent);
   }
 
   // Carbon multi-fin rear diffuser + vertical aero strakes

@@ -9,7 +9,10 @@ import {
   createAsphaltTextures,
   createBillboardTexture,
   createBuildingFacadeTextures,
+  createLampHaloTexture,
+  createLightShaftTexture,
   createSidewalkTexture,
+  createStorefrontTexture,
   createUnderglowTexture,
 } from '@/lib/game/textures';
 import { ColliderAABB } from '@/lib/game/physics';
@@ -273,57 +276,103 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   });
 
   const facadeSets = {
-    downtown: createBuildingFacadeTextures('#0b1220', '#22d3ee', 11),
-    neon: createBuildingFacadeTextures('#100c1e', '#e879f9', 23),
-    coast: createBuildingFacadeTextures('#0b1828', '#38bdf8', 37),
-    harbor: createBuildingFacadeTextures('#14161e', '#f59e0b', 53),
+    downtown: createBuildingFacadeTextures('#101622', '#38bdf8', 11),
+    neon: createBuildingFacadeTextures('#141022', '#e879f9', 23),
+    coast: createBuildingFacadeTextures('#0f1a28', '#7dd3fc', 37),
+    harbor: createBuildingFacadeTextures('#181a20', '#f59e0b', 53),
   };
+  const storefrontTex = createStorefrontTexture('#f59e0b', 91);
+  const storefrontCyan = createStorefrontTexture('#38bdf8', 42);
+  disposables.push(storefrontTex.map, storefrontTex.emissiveMap, storefrontCyan.map, storefrontCyan.emissiveMap);
   for (const s of Object.values(facadeSets)) {
-    disposables.push(s.map, s.emissiveMap, s.roughnessMap);
+    disposables.push(s.map, s.emissiveMap, s.roughnessMap, s.bumpMap);
   }
 
   const makeTowerMat = (set: (typeof facadeSets)['downtown'], emiInt: number) =>
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: 0xdce3ed,
       map: set.map,
       emissive: 0xffffff,
       emissiveMap: set.emissiveMap,
       emissiveIntensity: emiInt,
       roughnessMap: set.roughnessMap,
-      roughness: 0.85,
-      metalness: 0.65,
-      envMapIntensity: 1.05,
+      bumpMap: set.bumpMap,
+      bumpScale: 0.35,
+      roughness: 0.72,
+      metalness: 0.58,
+      envMapIntensity: 0.85,
     });
 
   const matMap: Record<string, THREE.MeshStandardMaterial> = {
-    downtown: makeTowerMat(facadeSets.downtown, 1.35),
-    neon: makeTowerMat(facadeSets.neon, 1.5),
-    coast: makeTowerMat(facadeSets.coast, 1.25),
-    harbor: makeTowerMat(facadeSets.harbor, 0.95),
-    mountain: new THREE.MeshStandardMaterial({ color: 0x161b26, roughness: 0.88, metalness: 0.12 }),
+    downtown: makeTowerMat(facadeSets.downtown, 1.15),
+    neon: makeTowerMat(facadeSets.neon, 1.25),
+    coast: makeTowerMat(facadeSets.coast, 1.1),
+    harbor: makeTowerMat(facadeSets.harbor, 0.9),
+    mountain: new THREE.MeshStandardMaterial({ color: 0x1a2130, roughness: 0.88, metalness: 0.12 }),
   };
 
+  // Multiple distinct architectural tower geometries (NOT uniform boxes!)
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-  const podiumMat = new THREE.MeshStandardMaterial({ color: 0x111722, roughness: 0.55, metalness: 0.45 });
+  const octGeo = new THREE.CylinderGeometry(0.45, 0.52, 1, 8);
+  const cylGeo = new THREE.CylinderGeometry(0.48, 0.5, 1, 16);
+  const taperGeo = new THREE.CylinderGeometry(0.36, 0.54, 1, 4);
+  taperGeo.rotateY(Math.PI / 4);
+
+  const retailMatWarm = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: storefrontTex.map,
+    emissive: 0xffffff,
+    emissiveMap: storefrontTex.emissiveMap,
+    emissiveIntensity: 1.05,
+    roughness: 0.32,
+    metalness: 0.45,
+  });
+  const retailMatCool = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: storefrontCyan.map,
+    emissive: 0xffffff,
+    emissiveMap: storefrontCyan.emissiveMap,
+    emissiveIntensity: 1.0,
+    roughness: 0.32,
+    metalness: 0.45,
+  });
+  const awningMat = new THREE.MeshStandardMaterial({
+    color: 0x1f2937,
+    roughness: 0.2,
+    metalness: 0.85,
+    envMapIntensity: 0.9,
+  });
+  const finMat = new THREE.MeshStandardMaterial({ color: 0x263142, roughness: 0.42, metalness: 0.72 });
+  const corniceMat = new THREE.MeshStandardMaterial({ color: 0x2d3748, roughness: 0.65, metalness: 0.35 });
   const roofHvacMat = new THREE.MeshStandardMaterial({ color: 0x1e2633, roughness: 0.72, metalness: 0.4 });
   const storefrontMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const beaconMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
-  const spireMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.35, metalness: 0.85 });
+  const spireMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.3, metalness: 0.88 });
 
-  const transformsByMat: Record<string, { pos: THREE.Vector3; scale: THREE.Vector3 }[]> = {
-    downtown: [],
-    neon: [],
-    coast: [],
-    harbor: [],
-    mountain: [],
+  type InstXform = { pos: THREE.Vector3; scale: THREE.Vector3; rotY?: number };
+  const shapeBuckets: Record<string, Record<'box' | 'oct' | 'cyl' | 'taper', InstXform[]>> = {
+    downtown: { box: [], oct: [], cyl: [], taper: [] },
+    neon: { box: [], oct: [], cyl: [], taper: [] },
+    coast: { box: [], oct: [], cyl: [], taper: [] },
+    harbor: { box: [], oct: [], cyl: [], taper: [] },
+    mountain: { box: [], oct: [], cyl: [], taper: [] },
   };
-  const podiums: { pos: THREE.Vector3; scale: THREE.Vector3 }[] = [];
+  const podiumsWarm: InstXform[] = [];
+  const podiumsCool: InstXform[] = [];
+  const podiumsCyl: InstXform[] = [];
+  const awnings: InstXform[] = [];
+  const cornerFins: InstXform[] = [];
+  const cornicesBox: InstXform[] = [];
+  const cornicesOct: InstXform[] = [];
+  const cornicesCyl: InstXform[] = [];
   const storefrontBands: { x: number; y: number; z: number; sx: number; sz: number; color: string }[] = [];
-  const crownStrips: { x: number; y: number; z: number; sx: number; sz: number; color: string }[] = [];
-  const hvacUnits: { pos: THREE.Vector3; scale: THREE.Vector3 }[] = [];
+  const crownStripsBox: { x: number; y: number; z: number; sx: number; sz: number; color: string }[] = [];
+  const crownRingsCyl: { x: number; y: number; z: number; diam: number; color: string }[] = [];
+  const hvacUnits: InstXform[] = [];
   const verticalBlades: { x: number; y: number; z: number; h: number; color: string }[] = [];
   const spireCoords: { x: number; y: number; z: number; h: number }[] = [];
   const sidewalkBlocks: { x: number; z: number; w: number; d: number }[] = [];
+  const waterTanks: InstXform[] = [];
 
   const blocks = getCityBlocks();
   for (const block of blocks) {
@@ -336,15 +385,16 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     });
 
     const isAirportStrip = d.id === 'airport' && block.cz > 260 && block.cx > 20;
-    const count = isAirportStrip ? 2 : Math.max(2, Math.floor(4.5 * d.density));
+    const count = isAirportStrip ? 2 : Math.max(4, Math.floor(6.8 * d.density));
 
+    // Place a fuller ring of buildings closer to block street walls so sidewalks don't feel barren
     for (let i = 0; i < count; i++) {
-      const subW = Math.max(22, Math.min(64, block.width * (0.28 + rand() * 0.25)));
-      const subD = Math.max(22, Math.min(64, block.depth * (0.28 + rand() * 0.25)));
-      const marginX = Math.max(0, block.width * 0.5 - subW * 0.5 - 8);
-      const marginZ = Math.max(0, block.depth * 0.5 - subD * 0.5 - 8);
-      const bx = block.cx + (rand() * 2 - 1) * marginX;
-      const bz = block.cz + (rand() * 2 - 1) * marginZ;
+      const subW = Math.max(24, Math.min(64, block.width * (0.28 + rand() * 0.24)));
+      const subD = Math.max(24, Math.min(64, block.depth * (0.28 + rand() * 0.24)));
+      const marginX = Math.max(0, block.width * 0.5 - subW * 0.5 - 3.5);
+      const marginZ = Math.max(0, block.depth * 0.5 - subD * 0.5 - 3.5);
+      const bx = block.cx + (i < 4 ? (i % 2 === 0 ? -1 : 1) * marginX * (0.72 + rand() * 0.28) : (rand() * 2 - 1) * marginX * 0.6);
+      const bz = block.cz + (i < 4 ? (i < 2 ? -1 : 1) * marginZ * (0.72 + rand() * 0.28) : (rand() * 2 - 1) * marginZ * 0.6);
       const bh = d.buildingHeightRange[0] + rand() * (d.buildingHeightRange[1] - d.buildingHeightRange[0]);
 
       const bucket =
@@ -358,73 +408,182 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
                 ? 'harbor'
                 : 'mountain';
 
-      // Main curtain-wall shaft
-      transformsByMat[bucket].push({
-        pos: new THREE.Vector3(bx, bh * 0.5, bz),
-        scale: new THREE.Vector3(subW, bh, subD),
-      });
+      // Select diverse architectural silhouette per tower
+      const archRoll = rand();
+      const shape: 'box' | 'oct' | 'cyl' | 'taper' =
+        bucket === 'harbor' || bh < 24
+          ? 'box'
+          : archRoll < 0.36
+            ? 'box'
+            : archRoll < 0.58
+              ? 'oct'
+              : archRoll < 0.8
+                ? 'cyl'
+                : 'taper';
 
-      // Architectural ground podium + subtle glowing storefront band
-      const podH = Math.min(9, bh * 0.16);
-      podiums.push({
-        pos: new THREE.Vector3(bx, podH * 0.5, bz),
-        scale: new THREE.Vector3(subW + 3.2, podH, subD + 3.2),
-      });
-      storefrontBands.push({
-        x: bx,
-        y: podH * 0.62,
-        z: bz,
-        sx: subW + 3.45,
-        sz: subD + 3.45,
-        color: i % 2 === 0 ? d.accentColor : '#fde68a',
-      });
+      const podH = Math.min(9.0, Math.max(5.5, bh * 0.16));
+      const shaftH = bh - podH;
 
-      // Stepped architectural crown setback for tall towers
-      if (bh > 42) {
-        const crownH = bh * 0.22;
-        transformsByMat[bucket].push({
-          pos: new THREE.Vector3(bx, bh + crownH * 0.5, bz),
-          scale: new THREE.Vector3(subW * 0.68, crownH, subD * 0.68),
+      // Ground-floor illuminated retail storefront podium + projecting rain awning matching footprint
+      const diam = Math.min(subW, subD) * 0.96;
+      if (shape === 'box') {
+        const podTarget = (i + Math.round(bx)) % 2 === 0 ? podiumsWarm : podiumsCool;
+        podTarget.push({
+          pos: new THREE.Vector3(bx, podH * 0.5, bz),
+          scale: new THREE.Vector3(subW + 2.4, podH, subD + 2.4),
         });
-        crownStrips.push({
-          x: bx,
-          y: bh + crownH + 0.35,
-          z: bz,
-          sx: subW * 0.72,
-          sz: subD * 0.72,
-          color: d.accentColor,
+        awnings.push({
+          pos: new THREE.Vector3(bx, podH * 0.66, bz),
+          scale: new THREE.Vector3(subW + 5.2, 0.32, subD + 5.2),
         });
-        // Rooftop HVAC mechanical penthouse
-        hvacUnits.push({
-          pos: new THREE.Vector3(bx, bh + crownH + 1.8, bz),
-          scale: new THREE.Vector3(subW * 0.3, 3.2, subD * 0.3),
+        cornicesBox.push({
+          pos: new THREE.Vector3(bx, podH + 0.3, bz),
+          scale: new THREE.Vector3(subW + 3.0, 0.58, subD + 3.0),
         });
-        if (bh > 75 && rand() > 0.35) {
-          spireCoords.push({ x: bx, y: bh + crownH + 3.2, z: bz, h: 18 + rand() * 24 });
-        }
       } else {
-        crownStrips.push({
-          x: bx,
-          y: bh + 0.35,
-          z: bz,
-          sx: subW * 0.94,
-          sz: subD * 0.94,
-          color: d.accentColor,
+        podiumsCyl.push({
+          pos: new THREE.Vector3(bx, podH * 0.5, bz),
+          scale: new THREE.Vector3(diam * 1.08, podH, diam * 1.08),
         });
-        hvacUnits.push({
-          pos: new THREE.Vector3(bx + (rand() - 0.5) * subW * 0.3, bh + 1.4, bz),
-          scale: new THREE.Vector3(5.5, 2.8, 4.5),
+        cornicesCyl.push({
+          pos: new THREE.Vector3(bx, podH + 0.3, bz),
+          scale: new THREE.Vector3(diam * 1.12, 0.6, diam * 1.12),
         });
       }
 
-      // Vertical neon architectural blade signs tucked flush against tower facades
-      if ((bucket === 'downtown' || bucket === 'neon') && bh > 28 && rand() > 0.55) {
-        const edgeX = bx + (rand() > 0.5 ? subW * 0.5 + 0.18 : -subW * 0.5 - 0.18);
+      // Main sculpted tower shaft sitting atop podium
+      if (shape === 'box') {
+        shapeBuckets[bucket].box.push({
+          pos: new THREE.Vector3(bx, podH + shaftH * 0.5, bz),
+          scale: new THREE.Vector3(subW, shaftH, subD),
+        });
+        for (const sx of [-0.5, 0.5]) {
+          for (const sz of [-0.5, 0.5]) {
+            cornerFins.push({
+              pos: new THREE.Vector3(bx + sx * (subW + 0.35), podH + shaftH * 0.5, bz + sz * (subD + 0.35)),
+              scale: new THREE.Vector3(1.1, shaftH + 0.6, 1.1),
+            });
+          }
+        }
+        if (bh > 38 && rand() > 0.35) {
+          const wingH = shaftH * (0.52 + rand() * 0.25);
+          shapeBuckets[bucket].box.push({
+            pos: new THREE.Vector3(bx + (rand() > 0.5 ? 1 : -1) * subW * 0.22, podH + wingH * 0.5, bz),
+            scale: new THREE.Vector3(subW * 0.58, wingH, subD * 0.72),
+          });
+        }
+      } else {
+        const rotY = rand() * Math.PI * 0.5;
+        shapeBuckets[bucket][shape].push({
+          pos: new THREE.Vector3(bx, podH + shaftH * 0.5, bz),
+          scale: new THREE.Vector3(diam, shaftH, diam),
+          rotY,
+        });
+        // Silhouette-matched mid-shaft architectural spandrel band (zero protruding box corners!)
+        if (shape === 'oct') {
+          cornicesOct.push({
+            pos: new THREE.Vector3(bx, podH + shaftH * 0.62, bz),
+            scale: new THREE.Vector3(diam * 0.96, 0.85, diam * 0.96),
+            rotY,
+          });
+        } else if (shape === 'cyl') {
+          cornicesCyl.push({
+            pos: new THREE.Vector3(bx, podH + shaftH * 0.62, bz),
+            scale: new THREE.Vector3(diam * 1.0, 0.85, diam * 1.0),
+          });
+        }
+        // Tapered diamond prism gets NO overhanging mid-band so slope stays razor-clean
+      }
+
+      // Stepped architectural crown setback / observation lantern matching parent silhouette!
+      if (bh > 40) {
+        const crownH = Math.min(24, bh * 0.22);
+        if (shape === 'box') {
+          shapeBuckets[bucket].box.push({
+            pos: new THREE.Vector3(bx, bh + crownH * 0.5, bz),
+            scale: new THREE.Vector3(subW * 0.64, crownH, subD * 0.64),
+          });
+          cornicesBox.push({
+            pos: new THREE.Vector3(bx, bh + 0.3, bz),
+            scale: new THREE.Vector3(subW * 0.98, 0.62, subD * 0.98),
+          });
+          crownStripsBox.push({
+            x: bx,
+            y: bh + crownH + 0.22,
+            z: bz,
+            sx: subW * 0.66,
+            sz: subD * 0.66,
+            color: d.accentColor,
+          });
+          hvacUnits.push({
+            pos: new THREE.Vector3(bx, bh + crownH + 1.8, bz),
+            scale: new THREE.Vector3(subW * 0.26, 3.0, subD * 0.26),
+          });
+        } else {
+          // Circular/octagonal/tapered crown radius stays cleanly INSIDE top radius of shaft
+          const topRatio = shape === 'taper' ? 0.52 : shape === 'oct' ? 0.64 : 0.66;
+          const crownDiam = diam * topRatio;
+          const crownShape = shape === 'oct' ? 'oct' : 'cyl';
+          shapeBuckets[bucket][crownShape].push({
+            pos: new THREE.Vector3(bx, bh + crownH * 0.5, bz),
+            scale: new THREE.Vector3(crownDiam, crownH, crownDiam),
+          });
+          cornicesCyl.push({
+            pos: new THREE.Vector3(bx, bh + 0.3, bz),
+            scale: new THREE.Vector3(crownDiam * 1.12, 0.68, crownDiam * 1.12),
+          });
+          crownRingsCyl.push({
+            x: bx,
+            y: bh + crownH + 0.16,
+            z: bz,
+            diam: crownDiam * 0.98,
+            color: d.accentColor,
+          });
+          hvacUnits.push({
+            pos: new THREE.Vector3(bx, bh + crownH + 1.7, bz),
+            scale: new THREE.Vector3(crownDiam * 0.36, 2.8, crownDiam * 0.36),
+          });
+        }
+        if (bh > 68 && rand() > 0.32) {
+          spireCoords.push({ x: bx, y: bh + crownH + 2.8, z: bz, h: 18 + rand() * 28 });
+        }
+      } else {
+        cornicesBox.push({
+          pos: new THREE.Vector3(bx, bh + 0.28, bz),
+          scale: new THREE.Vector3(subW * 1.02, 0.56, subD * 1.02),
+        });
+        hvacUnits.push({
+          pos: new THREE.Vector3(bx + (rand() - 0.5) * subW * 0.24, bh + 1.4, bz),
+          scale: new THREE.Vector3(5.2, 2.6, 4.4),
+        });
+        if (rand() > 0.45) {
+          waterTanks.push({
+            pos: new THREE.Vector3(bx - subW * 0.22, bh + 3.0, bz - subD * 0.18),
+            scale: new THREE.Vector3(3.4, 3.6, 3.4),
+          });
+        }
+      }
+
+      // Subtle glowing storefront frieze band (box podiums only)
+      if (shape === 'box' && i % 2 === 0 && (bucket === 'downtown' || bucket === 'neon')) {
+        storefrontBands.push({
+          x: bx,
+          y: podH + 0.65,
+          z: bz,
+          sx: subW + 2.7,
+          sz: subD + 2.7,
+          color: d.accentColor,
+        });
+      }
+
+      // Flush vertical architectural signage fin on select downtown / Neon Quarter box towers
+      if ((bucket === 'downtown' || bucket === 'neon') && shape === 'box' && bh > 32 && rand() > 0.58) {
+        const edgeX = bx + (rand() > 0.5 ? subW * 0.5 + 0.16 : -subW * 0.5 - 0.16);
         verticalBlades.push({
           x: edgeX,
-          y: podH + bh * 0.34,
-          z: bz + (rand() - 0.5) * subD * 0.32,
-          h: Math.min(20, bh * 0.36),
+          y: podH + shaftH * 0.42,
+          z: bz + (rand() - 0.5) * subD * 0.28,
+          h: Math.min(18, shaftH * 0.34),
           color: d.accentColor,
         });
       }
@@ -439,63 +598,88 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     }
   }
 
-  // Instanced raised sidewalks
+  // Instanced raised sidewalks + crisp concrete curb bevel frames
   const swMesh = new THREE.InstancedMesh(boxGeo, sidewalkMat, sidewalkBlocks.length);
+  const curbMat = new THREE.MeshStandardMaterial({ color: 0x333c4a, roughness: 0.78, metalness: 0.1 });
+  const curbMesh = new THREE.InstancedMesh(boxGeo, curbMat, sidewalkBlocks.length);
   swMesh.receiveShadow = true;
   for (let i = 0; i < sidewalkBlocks.length; i++) {
     const sb = sidewalkBlocks[i];
-    dummy.position.set(sb.x, 0.08, sb.z);
-    dummy.scale.set(sb.w, 0.24, sb.d);
+    dummy.position.set(sb.x, 0.12, sb.z);
+    dummy.scale.set(sb.w, 0.28, sb.d);
     dummy.rotation.set(0, 0, 0);
     dummy.updateMatrix();
     swMesh.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(sb.x, 0.08, sb.z);
+    dummy.scale.set(sb.w + 0.7, 0.2, sb.d + 0.7);
+    dummy.updateMatrix();
+    curbMesh.setMatrixAt(i, dummy.matrix);
   }
   swMesh.instanceMatrix.needsUpdate = true;
+  curbMesh.instanceMatrix.needsUpdate = true;
   swMesh.computeBoundingSphere();
-  group.add(swMesh);
+  curbMesh.computeBoundingSphere();
+  group.add(swMesh, curbMesh);
 
-  // Instanced skyscraper shafts
-  for (const [key, list] of Object.entries(transformsByMat)) {
-    if (list.length === 0) continue;
-    const im = new THREE.InstancedMesh(boxGeo, matMap[key], list.length);
-    im.receiveShadow = true;
+  // Batch all diverse skyscraper geometry archetypes per district material
+  const geoByShape: Record<'box' | 'oct' | 'cyl' | 'taper', THREE.BufferGeometry> = {
+    box: boxGeo,
+    oct: octGeo,
+    cyl: cylGeo,
+    taper: taperGeo,
+  };
+  for (const [key, shapes] of Object.entries(shapeBuckets)) {
+    for (const shapeName of ['box', 'oct', 'cyl', 'taper'] as const) {
+      const list = shapes[shapeName];
+      if (list.length === 0) continue;
+      const im = new THREE.InstancedMesh(geoByShape[shapeName], matMap[key], list.length);
+      im.receiveShadow = true;
+      for (let i = 0; i < list.length; i++) {
+        dummy.position.copy(list[i].pos);
+        dummy.scale.copy(list[i].scale);
+        dummy.rotation.set(0, list[i].rotY ?? 0, 0);
+        dummy.updateMatrix();
+        im.setMatrixAt(i, dummy.matrix);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+      group.add(im);
+    }
+  }
+
+  // Helper to instantiate architectural trim batches
+  const addInstBatch = (geo: THREE.BufferGeometry, mat: THREE.Material, list: InstXform[]) => {
+    if (list.length === 0) return;
+    const im = new THREE.InstancedMesh(geo, mat, list.length);
     for (let i = 0; i < list.length; i++) {
       dummy.position.copy(list[i].pos);
       dummy.scale.copy(list[i].scale);
-      dummy.rotation.set(0, 0, 0);
+      dummy.rotation.set(0, list[i].rotY ?? 0, 0);
       dummy.updateMatrix();
       im.setMatrixAt(i, dummy.matrix);
     }
     im.instanceMatrix.needsUpdate = true;
     im.computeBoundingSphere();
     group.add(im);
-  }
+  };
 
-  // Instanced podiums & rooftop HVAC
-  const podIm = new THREE.InstancedMesh(boxGeo, podiumMat, podiums.length);
-  for (let i = 0; i < podiums.length; i++) {
-    dummy.position.copy(podiums[i].pos);
-    dummy.scale.copy(podiums[i].scale);
-    dummy.updateMatrix();
-    podIm.setMatrixAt(i, dummy.matrix);
-  }
-  podIm.instanceMatrix.needsUpdate = true;
-  group.add(podIm);
+  addInstBatch(boxGeo, retailMatWarm, podiumsWarm);
+  addInstBatch(boxGeo, retailMatCool, podiumsCool);
+  addInstBatch(cylGeo, retailMatWarm, podiumsCyl);
+  addInstBatch(boxGeo, awningMat, awnings);
+  addInstBatch(boxGeo, finMat, cornerFins);
+  addInstBatch(boxGeo, corniceMat, cornicesBox);
+  addInstBatch(new THREE.CylinderGeometry(0.5, 0.5, 1, 8), corniceMat, cornicesOct);
+  addInstBatch(new THREE.CylinderGeometry(0.5, 0.5, 1, 16), corniceMat, cornicesCyl);
+  addInstBatch(boxGeo, roofHvacMat, hvacUnits);
+  addInstBatch(new THREE.CylinderGeometry(0.5, 0.5, 1, 10), roofHvacMat, waterTanks);
 
-  const hvacIm = new THREE.InstancedMesh(boxGeo, roofHvacMat, hvacUnits.length);
-  for (let i = 0; i < hvacUnits.length; i++) {
-    dummy.position.copy(hvacUnits[i].pos);
-    dummy.scale.copy(hvacUnits[i].scale);
-    dummy.updateMatrix();
-    hvacIm.setMatrixAt(i, dummy.matrix);
-  }
-  hvacIm.instanceMatrix.needsUpdate = true;
-  group.add(hvacIm);
-
-  // Instanced glowing architectural crown rims, storefronts, & vertical neon blades
+  // Subtle architectural crown rims & vertical signage fins (hollow ring for circular/octagonal towers!)
   const tmpColor = new THREE.Color();
   const buildNeonInst = (
     list: { x: number; y: number; z: number; sx: number; sy: number; sz: number; color: string }[],
+    mult = 0.85,
   ) => {
     if (list.length === 0) return;
     const im = new THREE.InstancedMesh(boxGeo, storefrontMat, list.length);
@@ -506,7 +690,7 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       im.setMatrixAt(i, dummy.matrix);
-      tmpColor.set(it.color).multiplyScalar(1.35);
+      tmpColor.set(it.color).multiplyScalar(mult);
       im.setColorAt(i, tmpColor);
     }
     im.instanceMatrix.needsUpdate = true;
@@ -515,9 +699,29 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     group.add(im);
   };
 
-  buildNeonInst(storefrontBands.map((s) => ({ ...s, sy: 0.48 })));
-  buildNeonInst(crownStrips.map((s) => ({ ...s, sy: 0.72 })));
-  buildNeonInst(verticalBlades.map((s) => ({ x: s.x, y: s.y, z: s.z, sx: 0.65, sy: s.h, sz: 2.1, color: s.color })));
+  buildNeonInst(storefrontBands.map((s) => ({ ...s, sy: 0.28 })), 0.82);
+  buildNeonInst(crownStripsBox.map((s) => ({ ...s, sy: 0.34 })), 0.88);
+  buildNeonInst(verticalBlades.map((s) => ({ x: s.x, y: s.y, z: s.z, sx: 0.42, sy: s.h, sz: 1.45, color: s.color })), 0.92);
+
+  if (crownRingsCyl.length > 0) {
+    const ringGeo = new THREE.TorusGeometry(0.49, 0.015, 6, 20);
+    disposables.push(ringGeo);
+    const ringIm = new THREE.InstancedMesh(ringGeo, storefrontMat, crownRingsCyl.length);
+    for (let i = 0; i < crownRingsCyl.length; i++) {
+      const r = crownRingsCyl[i];
+      dummy.position.set(r.x, r.y, r.z);
+      dummy.rotation.set(Math.PI / 2, 0, 0);
+      dummy.scale.set(r.diam, r.diam, r.diam);
+      dummy.updateMatrix();
+      ringIm.setMatrixAt(i, dummy.matrix);
+      tmpColor.set(r.color).multiplyScalar(0.85);
+      ringIm.setColorAt(i, tmpColor);
+    }
+    ringIm.instanceMatrix.needsUpdate = true;
+    if (ringIm.instanceColor) ringIm.instanceColor.needsUpdate = true;
+    ringIm.computeBoundingSphere();
+    group.add(ringIm);
+  }
 
   // Rooftop radio spires + blinking red aviation beacons
   const spireGeo = new THREE.CylinderGeometry(0.12, 0.36, 1, 6);
@@ -545,17 +749,42 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   }
   const poleGeo = new THREE.CylinderGeometry(0.11, 0.18, 9.2, 8);
   const armGeo = new THREE.BoxGeometry(2.6, 0.12, 0.16);
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.42, metalness: 0.85 });
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x263142, roughness: 0.4, metalness: 0.85 });
   const bulbGeo = new THREE.BoxGeometry(1.15, 0.16, 0.42);
   const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const haloTex = createLampHaloTexture();
+  const shaftTex = createLightShaftTexture();
   const poolTex = createUnderglowTexture();
-  disposables.push(poolTex);
-  const poolGeo = new THREE.PlaneGeometry(17.5, 17.5);
+  disposables.push(haloTex, shaftTex, poolTex);
+
+  // Soft radial fixture halo flare (no crisp geometric triangles!)
+  const haloGeo = new THREE.PlaneGeometry(4.8, 4.8);
+  const haloMat = new THREE.MeshBasicMaterial({
+    map: haloTex,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  // Feathered crossed light-shaft cards fading smoothly to zero at side edges & bottom
+  const shaftGeo = new THREE.PlaneGeometry(5.6, 8.6);
+  const shaftMat = new THREE.MeshBasicMaterial({
+    map: shaftTex,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.18,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  const poolGeo = new THREE.PlaneGeometry(24, 24);
   const poolMat = new THREE.MeshBasicMaterial({
     map: poolTex,
     color: 0xffffff,
     transparent: true,
-    opacity: 0.075,
+    opacity: 0.14,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
@@ -563,6 +792,9 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   const poles = new THREE.InstancedMesh(poleGeo, poleMat, lampPositions.length);
   const arms = new THREE.InstancedMesh(armGeo, poleMat, lampPositions.length);
   const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, lampPositions.length);
+  const halos = new THREE.InstancedMesh(haloGeo, haloMat, lampPositions.length);
+  const shaftsA = new THREE.InstancedMesh(shaftGeo, shaftMat, lampPositions.length);
+  const shaftsB = new THREE.InstancedMesh(shaftGeo, shaftMat, lampPositions.length);
   const pools = new THREE.InstancedMesh(poolGeo, poolMat, lampPositions.length);
 
   for (let i = 0; i < lampPositions.length; i++) {
@@ -584,23 +816,97 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     dummy.rotation.set(0, 0, 0);
     dummy.updateMatrix();
     bulbs.setMatrixAt(i, dummy.matrix);
-    tmpColor.set(lp.color).multiplyScalar(1.5);
+    tmpColor.set(lp.color).multiplyScalar(1.4);
     bulbs.setColorAt(i, tmpColor);
 
-    dummy.position.set(lp.x + dir * 4.5, 0.042, lp.z);
+    dummy.position.set(lp.x + dir * 2.25, 8.95, lp.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    halos.setMatrixAt(i, dummy.matrix);
+    tmpColor.set(lp.color);
+    halos.setColorAt(i, tmpColor);
+
+    dummy.position.set(lp.x + dir * 2.4, 4.8, lp.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    shaftsA.setMatrixAt(i, dummy.matrix);
+    shaftsA.setColorAt(i, tmpColor);
+
+    dummy.rotation.set(0, Math.PI / 2, 0);
+    dummy.updateMatrix();
+    shaftsB.setMatrixAt(i, dummy.matrix);
+    shaftsB.setColorAt(i, tmpColor);
+
+    dummy.position.set(lp.x + dir * 4.6, 0.044, lp.z);
     dummy.rotation.set(-Math.PI / 2, 0, 0);
     dummy.updateMatrix();
     pools.setMatrixAt(i, dummy.matrix);
-    tmpColor.set(lp.color);
     pools.setColorAt(i, tmpColor);
   }
-  poles.instanceMatrix.needsUpdate = true;
-  arms.instanceMatrix.needsUpdate = true;
-  bulbs.instanceMatrix.needsUpdate = true;
-  pools.instanceMatrix.needsUpdate = true;
-  if (bulbs.instanceColor) bulbs.instanceColor.needsUpdate = true;
-  if (pools.instanceColor) pools.instanceColor.needsUpdate = true;
-  group.add(poles, arms, bulbs, pools);
+  for (const im of [poles, arms, bulbs, halos, shaftsA, shaftsB, pools]) {
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    group.add(im);
+  }
+
+  // 4b. Grounded Street Furniture: Corner Protective Bollards, Modern Glass Bus Shelters & Planter Boxes
+  const bollardGeo = new THREE.CylinderGeometry(0.11, 0.13, 1.05, 8);
+  const bollardMat = new THREE.MeshStandardMaterial({ color: 0x3f4a5c, roughness: 0.4, metalness: 0.8 });
+  const bollardCoords: [number, number][] = [];
+  for (const ix of ROAD_GRID_LINES) {
+    for (const iz of ROAD_GRID_LINES) {
+      if (Math.abs(ix) === 480 || Math.abs(iz) === 480) continue;
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          bollardCoords.push([ix + sx * (ROAD_WIDTH * 0.5 + 1.4), iz + sz * (ROAD_WIDTH * 0.5 + 1.4)]);
+          bollardCoords.push([ix + sx * (ROAD_WIDTH * 0.5 + 3.2), iz + sz * (ROAD_WIDTH * 0.5 + 1.4)]);
+          bollardCoords.push([ix + sx * (ROAD_WIDTH * 0.5 + 1.4), iz + sz * (ROAD_WIDTH * 0.5 + 3.2)]);
+        }
+      }
+    }
+  }
+  const bollards = new THREE.InstancedMesh(bollardGeo, bollardMat, bollardCoords.length);
+  for (let i = 0; i < bollardCoords.length; i++) {
+    dummy.position.set(bollardCoords[i][0], 0.65, bollardCoords[i][1]);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    bollards.setMatrixAt(i, dummy.matrix);
+  }
+  bollards.instanceMatrix.needsUpdate = true;
+  group.add(bollards);
+
+  // Illuminated modern glass & steel bus shelters along core downtown/neon boulevards
+  const shelterCoords: { x: number; z: number; rotY: number }[] = [];
+  for (const line of [-240, 0, 240]) {
+    for (const d of [-360, -120, 120, 360]) {
+      shelterCoords.push({ x: line - ROAD_WIDTH * 0.5 - 2.6, z: d, rotY: Math.PI / 2 });
+      shelterCoords.push({ x: line + ROAD_WIDTH * 0.5 + 2.6, z: d + 40, rotY: -Math.PI / 2 });
+    }
+  }
+  const shelterRoofMat = new THREE.MeshStandardMaterial({ color: 0x263142, roughness: 0.35, metalness: 0.85 });
+  const shelterAdMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
+  const shelterRoofs = new THREE.InstancedMesh(new THREE.BoxGeometry(5.2, 0.22, 2.2), shelterRoofMat, shelterCoords.length);
+  const shelterBacks = new THREE.InstancedMesh(new THREE.BoxGeometry(4.8, 2.7, 0.14), awningMat, shelterCoords.length);
+  const shelterAds = new THREE.InstancedMesh(new THREE.BoxGeometry(1.15, 1.9, 0.22), shelterAdMat, shelterCoords.length);
+  for (let i = 0; i < shelterCoords.length; i++) {
+    const sh = shelterCoords[i];
+    dummy.rotation.set(0, sh.rotY, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.position.set(sh.x, 2.95, sh.z);
+    dummy.updateMatrix();
+    shelterRoofs.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(sh.x, 1.5, sh.z);
+    dummy.updateMatrix();
+    shelterBacks.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(sh.x + (sh.rotY > 0 ? -0.4 : 0.4), 1.55, sh.z);
+    dummy.updateMatrix();
+    shelterAds.setMatrixAt(i, dummy.matrix);
+  }
+  shelterRoofs.instanceMatrix.needsUpdate = true;
+  shelterBacks.instanceMatrix.needsUpdate = true;
+  shelterAds.instanceMatrix.needsUpdate = true;
+  group.add(shelterRoofs, shelterBacks, shelterAds);
 
   // 5. Crisp High-Resolution Highway Gantries & LED Billboards (zero clipped letters)
   const billboardDefs = [
@@ -668,32 +974,53 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   if (containers.instanceColor) containers.instanceColor.needsUpdate = true;
   group.add(containers);
 
-  // Coastal trees along Meridian Coast
-  const trunkGeo = new THREE.CylinderGeometry(0.24, 0.38, 9.5, 7);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b2b1e, roughness: 0.9 });
-  const canopyGeo = new THREE.ConeGeometry(2.9, 5.2, 8);
-  const canopyMat = new THREE.MeshStandardMaterial({ color: 0x0b3628, roughness: 0.85 });
+  // Lush multi-cluster urban boulevard trees along main avenues & Meridian Coast (NO bare cones!)
+  const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 6.2, 7);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b2c22, roughness: 0.92 });
+  const canopyGeo = new THREE.DodecahedronGeometry(2.15, 1);
+  const canopyMat = new THREE.MeshStandardMaterial({ color: 0x1a4d34, roughness: 0.88 });
   const treeCoords: [number, number][] = [];
-  for (let z = -620; z <= 620; z += 52) {
+  for (let z = -620; z <= 620; z += 56) {
     if (ROAD_GRID_LINES.some((cross) => Math.abs(z - cross) < 25)) continue;
     treeCoords.push([502, z], [545, z + 20]);
+    if (Math.abs(z) < 420 && Math.abs(z % 112) < 56) {
+      treeCoords.push([-14.5, z]);
+      if (!ROAD_GRID_LINES.some((cross) => Math.abs(z + 28 - cross) < 24)) {
+        treeCoords.push([14.5, z + 28]);
+      }
+    }
   }
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCoords.length);
-  const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCoords.length);
+  const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCoords.length * 3);
+  const foliageShades = [0x143f2b, 0x1b4d35, 0x225a3c];
   for (let i = 0; i < treeCoords.length; i++) {
     const [tx, tz] = treeCoords[i];
-    const scale = 0.85 + rand() * 0.4;
-    dummy.position.set(tx, 4.75 * scale, tz);
+    const scale = 0.82 + rand() * 0.36;
+    dummy.position.set(tx, 3.1 * scale, tz);
     dummy.scale.set(scale, scale, scale);
     dummy.rotation.set(0, rand() * Math.PI, 0);
     dummy.updateMatrix();
     trunks.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(tx, 9.8 * scale, tz);
-    dummy.updateMatrix();
-    canopies.setMatrixAt(i, dummy.matrix);
+
+    const offsets: [number, number, number, number][] = [
+      [0, 7.0, 0, 1.0],
+      [-1.05, 6.2, 0.75, 0.72],
+      [1.05, 6.3, -0.65, 0.76],
+    ];
+    for (let c = 0; c < 3; c++) {
+      const [ox, oy, oz, cs] = offsets[c];
+      dummy.position.set(tx + ox * scale, oy * scale, tz + oz * scale);
+      dummy.scale.set(scale * cs * 1.15, scale * cs * 0.82, scale * cs);
+      dummy.rotation.set(rand() * 0.4, rand() * Math.PI, rand() * 0.4);
+      dummy.updateMatrix();
+      canopies.setMatrixAt(i * 3 + c, dummy.matrix);
+      tmpColor.setHex(foliageShades[(i + c) % foliageShades.length]);
+      canopies.setColorAt(i * 3 + c, tmpColor);
+    }
   }
   trunks.instanceMatrix.needsUpdate = true;
   canopies.instanceMatrix.needsUpdate = true;
+  if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
   group.add(trunks, canopies);
 
   // 7. Airport Runway Edge & Centerline Lights
@@ -807,19 +1134,24 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     group.add(im);
   }
 
-  // 10. Distant Layered Metropolitan Skyline Silhouette Ring across the Bay
-  const skyTowerCount = 68;
+  // 10. Distant Layered Metropolitan Skyline Silhouette Ring + Illuminated Bay Suspension Bridge
+  const skyTowerCount = 72;
   const skyTowerMat = new THREE.MeshStandardMaterial({
-    color: 0x070d1c,
-    roughness: 0.78,
-    metalness: 0.25,
-    envMapIntensity: 0.2,
+    color: 0x162238,
+    map: facadeSets.downtown.map,
+    emissive: new THREE.Color(0xffffff),
+    emissiveMap: facadeSets.downtown.emissiveMap,
+    emissiveIntensity: 0.42,
+    roughness: 0.72,
+    metalness: 0.3,
+    envMapIntensity: 0.25,
   });
+  disposables.push(skyTowerMat);
   const skyTowers = new THREE.InstancedMesh(boxGeo, skyTowerMat, skyTowerCount);
   for (let i = 0; i < skyTowerCount; i++) {
-    const a = (i / skyTowerCount) * Math.PI * 2 + (rand() - 0.5) * 0.06;
+    const a = (i / skyTowerCount) * Math.PI * 2 + (rand() - 0.5) * 0.05;
     const dist = 1080 + rand() * 340;
-    const th = 75 + rand() * 210;
+    const th = 75 + rand() * 195;
     const tw = 38 + rand() * 58;
     dummy.position.set(Math.cos(a) * dist, th * 0.5 - 2, Math.sin(a) * dist);
     dummy.scale.set(tw, th, tw * 0.85);
@@ -829,6 +1161,89 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   }
   skyTowers.instanceMatrix.needsUpdate = true;
   group.add(skyTowers);
+
+  // Illuminated Meridian Bay Suspension Bridge Landmark (east side over bay water)
+  const bridgeGroup = new THREE.Group();
+  bridgeGroup.position.set(920, 0, -40);
+  const bridgeSteelMat = new THREE.MeshStandardMaterial({
+    color: 0x222c3c,
+    roughness: 0.48,
+    metalness: 0.78,
+    envMapIntensity: 0.5,
+  });
+  const bridgeDeckLightMat = new THREE.MeshBasicMaterial({ color: 0xffd199 });
+  const bridgeBeaconMat = new THREE.MeshBasicMaterial({ color: 0xff3b5c });
+  const bridgeCableMat = new THREE.MeshBasicMaterial({ color: 0x9ab3d8, transparent: true, opacity: 0.55 });
+  disposables.push(bridgeSteelMat, bridgeDeckLightMat, bridgeBeaconMat, bridgeCableMat);
+
+  const deckGeo = new THREE.BoxGeometry(26, 4.2, 1080);
+  const deckMesh = new THREE.Mesh(deckGeo, bridgeSteelMat);
+  deckMesh.position.y = 32;
+  bridgeGroup.add(deckMesh);
+
+  const deckGlowGeo = new THREE.BoxGeometry(27.2, 0.8, 1076);
+  const deckGlow = new THREE.Mesh(deckGlowGeo, bridgeDeckLightMat);
+  deckGlow.position.y = 33.4;
+  bridgeGroup.add(deckGlow);
+  disposables.push(deckGeo, deckGlowGeo);
+
+  const pylonHeight = 138;
+  const pylonZ = [-260, 260];
+  const pylonLegGeo = new THREE.BoxGeometry(5.5, pylonHeight, 6.2);
+  const crossBeamGeo = new THREE.BoxGeometry(30, 4.4, 5.2);
+  const bridgeBeaconGeo = new THREE.SphereGeometry(2.1, 8, 8);
+  disposables.push(pylonLegGeo, crossBeamGeo, bridgeBeaconGeo);
+
+  for (const pz of pylonZ) {
+    for (const px of [-13.5, 13.5]) {
+      const leg = new THREE.Mesh(pylonLegGeo, bridgeSteelMat);
+      leg.position.set(px, pylonHeight * 0.5 - 2, pz);
+      bridgeGroup.add(leg);
+
+      const beacon = new THREE.Mesh(bridgeBeaconGeo, bridgeBeaconMat);
+      beacon.position.set(px, pylonHeight + 0.5, pz);
+      bridgeGroup.add(beacon);
+      beaconLights.push(beacon);
+    }
+    for (const cy of [62, 98, 130]) {
+      const cb = new THREE.Mesh(crossBeamGeo, bridgeSteelMat);
+      cb.position.set(0, cy, pz);
+      bridgeGroup.add(cb);
+    }
+  }
+
+  // Main catenary suspension cables & vertical hanger cables
+  const hangerGeo = new THREE.BoxGeometry(0.45, 1, 0.45);
+  disposables.push(hangerGeo);
+  for (const sideX of [-13.5, 13.5]) {
+    const cablePts: THREE.Vector3[] = [];
+    for (let z = -530; z <= 530; z += 18) {
+      let y = 38;
+      if (z >= -260 && z <= 260) {
+        const u = z / 260;
+        y = 46 + (pylonHeight - 50) * u * u;
+      } else {
+        const u = (Math.abs(z) - 260) / 270;
+        y = 36 + (pylonHeight - 40) * Math.pow(1 - u, 1.45);
+      }
+      cablePts.push(new THREE.Vector3(sideX, y, z));
+
+      if (Math.abs(z % 36) < 18 && y > 38) {
+        const hLen = y - 34;
+        const hanger = new THREE.Mesh(hangerGeo, bridgeCableMat);
+        hanger.position.set(sideX, 34 + hLen * 0.5, z);
+        hanger.scale.y = hLen;
+        bridgeGroup.add(hanger);
+      }
+    }
+    const curve = new THREE.CatmullRomCurve3(cablePts);
+    const tubeGeo = new THREE.TubeGeometry(curve, 64, 0.65, 5, false);
+    const tube = new THREE.Mesh(tubeGeo, bridgeSteelMat);
+    bridgeGroup.add(tube);
+    disposables.push(tubeGeo);
+  }
+  group.add(bridgeGroup);
+
 
   return {
     group,

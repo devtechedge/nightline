@@ -411,91 +411,116 @@ export class NightlineEngine {
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(54, 54),
       new THREE.MeshStandardMaterial({
-        color: 0x475569,
+        color: 0x8d99ae,
         map: this.garageFloorTex,
-        roughness: 0.42,
-        metalness: 0.25,
-        envMapIntensity: 0.35,
+        roughness: 0.32,
+        metalness: 0.24,
+        envMapIntensity: 0.55,
       }),
     );
     floor.rotation.x = -Math.PI / 2;
     this.garageGroup.add(floor);
 
-    // Elevated rotating plinth turntable with beveled aluminum rim
+    // Elevated rotating plinth turntable with brushed aluminum bevel ring
     const plinth = new THREE.Mesh(
       new THREE.CylinderGeometry(4.15, 4.5, 0.28, 48),
       new THREE.MeshStandardMaterial({
-        color: 0x111722,
-        roughness: 0.32,
-        metalness: 0.55,
-        envMapIntensity: 0.42,
+        color: 0x1e2633,
+        roughness: 0.28,
+        metalness: 0.62,
+        envMapIntensity: 0.65,
       }),
     );
     plinth.position.y = 0.14;
     this.garageGroup.add(plinth);
 
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(4.28, 0.045, 8, 64),
+      new THREE.TorusGeometry(4.28, 0.042, 8, 64),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
     );
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.26;
     this.garageGroup.add(ring);
 
-    // Overhead suspended softbox studio canopy framing the coupe curves
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.5, metalness: 0.8 });
-    const softboxMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
-    for (const bx of [-2.6, 0, 2.6]) {
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.1, 7.2), softboxMat);
+    // Overhead suspended softbox studio canopy + structural dark-steel truss beams
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x293241, roughness: 0.45, metalness: 0.85 });
+    const softboxMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    for (const bx of [-2.8, 0, 2.8]) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.1, 7.6), softboxMat);
       panel.position.set(bx, 5.2, 0);
       this.garageGroup.add(panel);
-      const housing = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.18, 7.45), frameMat);
-      housing.position.set(bx, 5.34, 0);
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.2, 7.9), frameMat);
+      housing.position.set(bx, 5.36, 0);
       this.garageGroup.add(housing);
     }
+    for (const bz of [-3.4, 3.4]) {
+      const truss = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.24, 0.28), frameMat);
+      truss.position.set(0, 5.45, bz);
+      this.garageGroup.add(truss);
+    }
 
-    // Architectural studio cyclorama wall + vertical slate ribs & subtle backlit LED accents
+    // Architectural concrete showroom cyclorama wall + vertical steel pilasters + backlit louver bays
     const wall = new THREE.Mesh(
       new THREE.CylinderGeometry(16, 16, 10, 40, 1, true),
-      new THREE.MeshStandardMaterial({ color: 0x111621, roughness: 0.86, metalness: 0.18, side: THREE.BackSide }),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72, metalness: 0.18, side: THREE.BackSide }),
     );
     wall.position.y = 5.0;
     this.garageGroup.add(wall);
 
-    const ribGeo = new THREE.BoxGeometry(0.42, 9.2, 0.65);
-    const ribMat = new THREE.MeshStandardMaterial({ color: 0x1d2534, roughness: 0.65, metalness: 0.45 });
-    const accentGeo = new THREE.BoxGeometry(0.08, 4.6, 0.08);
+    const dadoRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(15.85, 15.85, 1.45, 40, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.56, metalness: 0.35, side: THREE.BackSide }),
+    );
+    dadoRing.position.y = 0.72;
+    this.garageGroup.add(dadoRing);
+
+    const ribGeo = new THREE.BoxGeometry(0.55, 9.6, 0.72);
+    const ribMat = new THREE.MeshStandardMaterial({ color: 0x3b485e, roughness: 0.48, metalness: 0.6 });
+    const bayCabGeo = new THREE.BoxGeometry(2.6, 1.15, 0.62);
+    const bayCabMat = new THREE.MeshStandardMaterial({ color: 0x263244, roughness: 0.38, metalness: 0.72 });
+    const accentGeo = new THREE.BoxGeometry(0.08, 4.8, 0.08);
     const accentCyan = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
     const accentAmber = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2;
-      const rx = Math.sin(a) * 15.2;
-      const rz = Math.cos(a) * 15.2;
+      const rx = Math.sin(a) * 15.1;
+      const rz = Math.cos(a) * 15.1;
       const rib = new THREE.Mesh(ribGeo, ribMat);
-      rib.position.set(rx, 4.6, rz);
+      rib.position.set(rx, 4.8, rz);
       rib.rotation.y = a;
       this.garageGroup.add(rib);
 
       if (i % 2 === 0) {
         const strip = new THREE.Mesh(accentGeo, i % 4 === 0 ? accentCyan : accentAmber);
-        strip.position.set(Math.sin(a) * 14.8, 2.7, Math.cos(a) * 14.8);
+        strip.position.set(Math.sin(a) * 14.7, 2.8, Math.cos(a) * 14.7);
         strip.rotation.y = a;
         this.garageGroup.add(strip);
+      } else {
+        // Low rolling tool cabinets & equipment bays against garage wall
+        const ca = a + Math.PI / 16;
+        const cab = new THREE.Mesh(bayCabGeo, bayCabMat);
+        cab.position.set(Math.sin(ca) * 14.6, 0.58, Math.cos(ca) * 14.6);
+        cab.rotation.y = ca;
+        this.garageGroup.add(cab);
       }
     }
 
-    // Subtle overhead & side studio fill lights so bodywork reflections read cleanly
-    const studioSpot = new THREE.PointLight(0xf8fafc, 3.6, 26);
-    studioSpot.position.set(0, 4.9, 0.4);
+    // Balanced automotive studio photography lighting rig
+    const studioSpot = new THREE.PointLight(0xffffff, 7.5, 36);
+    studioSpot.position.set(0, 4.9, 0.6);
     this.garageGroup.add(studioSpot);
 
-    const studioRim = new THREE.PointLight(0xf59e0b, 2.2, 22);
-    studioRim.position.set(-7.5, 2.2, -6.5);
+    const studioRim = new THREE.PointLight(0xffcf87, 5.2, 34);
+    studioRim.position.set(-7.5, 2.8, -6.5);
     this.garageGroup.add(studioRim);
 
-    const studioFill = new THREE.PointLight(0x7dd3fc, 2.0, 22);
-    studioFill.position.set(8.0, 2.0, 6.0);
+    const studioFill = new THREE.PointLight(0x93c5fd, 4.8, 34);
+    studioFill.position.set(8.0, 2.8, 6.2);
     this.garageGroup.add(studioFill);
+
+    const studioBack = new THREE.PointLight(0xe2e8f0, 4.2, 32);
+    studioBack.position.set(0, 2.8, -10.5);
+    this.garageGroup.add(studioBack);
 
     this.garageCarAnchor = new THREE.Group();
     this.garageCarAnchor.position.y = 0.28;
@@ -742,12 +767,12 @@ export class NightlineEngine {
       this.playerRig.root.visible = false;
       this.garageGroup.visible = true;
       this.rainMesh.visible = false;
-      this.scene.background = new THREE.Color(0x060a14);
-      this.scene.fog = new THREE.FogExp2(0x060a14, 0.018);
-      this.scene.environmentIntensity = 0.92;
-      this.keyLight.intensity = 1.45;
-      this.hemiLight.intensity = 0.58;
-      this.bloomPass && (this.bloomPass.strength = 0.28);
+      this.scene.background = new THREE.Color(0x131a29);
+      this.scene.fog = new THREE.FogExp2(0x131a29, 0.011);
+      this.scene.environmentIntensity = 1.15;
+      this.keyLight.intensity = 2.0;
+      this.hemiLight.intensity = 0.95;
+      this.bloomPass && (this.bloomPass.strength = 0.22);
       this.rebuildGarageRig();
     } else {
       this.city.group.visible = true;
