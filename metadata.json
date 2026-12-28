@@ -1,0 +1,6 @@
+{
+  "name": "NIGHTLINE: VESPER CITY",
+  "description": "Original 3D open-world street racing game set across the six interconnected neon-lit districts of Vesper City, featuring custom driving physics, police pursuits, drift, drag, extraction runs, and full garage customization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
