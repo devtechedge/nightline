@@ -1,37 +1,21 @@
 import type { Metadata, Viewport } from 'next';
-import { Oxanium, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 
-const oxanium = Oxanium({
-  subsets: ['latin'],
-  weight: ['500', '600', '700'],
-  variable: '--font-oxanium',
-  display: 'swap',
-});
-
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-jakarta',
-  display: 'swap',
-});
-
-const jetbrains = JetBrains_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-jetbrains',
-  display: 'swap',
-});
-
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://nightline-vesper-city.vercel.app'),
   title: 'NIGHTLINE: VESPER CITY',
   description:
     'Original 3D open-world street racing game set across the six interconnected districts of Vesper City, featuring custom driving physics, police pursuits, drift, drag, extraction runs, and full garage customization.',
+  alternates: { canonical: '/' },
+  icons: {
+    icon: [{ url: '/favicon.svg', type: 'image/svg+xml' }, { url: '/favicon.ico', sizes: 'any' }],
+  },
   openGraph: {
     title: 'NIGHTLINE: VESPER CITY',
     description:
       'Race, drift, customize, and outrun the Vesper City Pursuit Unit across six interconnected nighttime districts.',
     type: 'website',
+    images: ['/social-preview.png'],
   },
   twitter: {
     card: 'summary_large_image',
@@ -51,11 +35,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html
-      lang="en"
-      className={`${oxanium.variable} ${jakarta.variable} ${jetbrains.variable}`}
-      suppressHydrationWarning
-    >
+    <html lang="en" suppressHydrationWarning>
       <body
         data-state="title"
         className="bg-[#050811] text-slate-100 antialiased overflow-hidden select-none"
