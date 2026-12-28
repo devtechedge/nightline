@@ -168,26 +168,26 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   asphalt.bumpMap.repeat.set(1, roadLength / 18);
 
   const nsRoadMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
+    color: 0xbec3cc,
     map: nsMap,
     roughnessMap: asphalt.roughnessMap,
     bumpMap: asphalt.bumpMap,
-    bumpScale: 0.04,
-    roughness: 0.56,
-    metalness: 0.24,
-    envMapIntensity: 0.92,
+    bumpScale: 0.045,
+    roughness: 0.8,
+    metalness: 0.14,
+    envMapIntensity: 0.24,
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });
   const ewRoadMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
+    color: 0xbec3cc,
     map: ewMap,
     roughnessMap: asphalt.roughnessMap,
     bumpMap: asphalt.bumpMap,
-    bumpScale: 0.04,
-    roughness: 0.56,
-    metalness: 0.24,
-    envMapIntensity: 0.92,
+    bumpScale: 0.045,
+    roughness: 0.8,
+    metalness: 0.14,
+    envMapIntensity: 0.24,
     polygonOffset: true,
     polygonOffsetFactor: -2,
   });
@@ -212,13 +212,13 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
 
   // Clean intersections + crisp zebra crosswalk stripes
   const interMat = new THREE.MeshStandardMaterial({
-    color: 0x0a0e16,
+    color: 0x0e1116,
     roughnessMap: asphalt.roughnessMap,
     bumpMap: asphalt.bumpMap,
-    bumpScale: 0.035,
-    roughness: 0.58,
-    metalness: 0.24,
-    envMapIntensity: 0.85,
+    bumpScale: 0.04,
+    roughness: 0.82,
+    metalness: 0.14,
+    envMapIntensity: 0.22,
   });
   const interGeo = new THREE.PlaneGeometry(ROAD_WIDTH + 0.5, ROAD_WIDTH + 0.5);
   const stripeGeo = new THREE.PlaneGeometry(1.1, 3.6);
@@ -417,14 +417,14 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
         });
       }
 
-      // Vertical neon architectural blade signs on downtown & Neon Quarter towers
-      if ((bucket === 'downtown' || bucket === 'neon') && rand() > 0.4) {
-        const edgeX = bx + (rand() > 0.5 ? subW * 0.5 + 0.6 : -subW * 0.5 - 0.6);
+      // Vertical neon architectural blade signs tucked flush against tower facades
+      if ((bucket === 'downtown' || bucket === 'neon') && bh > 28 && rand() > 0.55) {
+        const edgeX = bx + (rand() > 0.5 ? subW * 0.5 + 0.18 : -subW * 0.5 - 0.18);
         verticalBlades.push({
           x: edgeX,
-          y: bh * 0.45,
-          z: bz + (rand() - 0.5) * subD * 0.4,
-          h: Math.min(24, bh * 0.48),
+          y: podH + bh * 0.34,
+          z: bz + (rand() - 0.5) * subD * 0.32,
+          h: Math.min(20, bh * 0.36),
           color: d.accentColor,
         });
       }
@@ -754,6 +754,81 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     group.add(mg);
     eventMarkers.set(ev.id, mg);
   }
+
+  // 9. Intersection Traffic Signal Gantries with Glowing Green/Amber/Red Lenses
+  const sigPoleMat = new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.5, metalness: 0.8 });
+  const sigGreenMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+  const sigRedMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+  const sigPositions: [number, number, boolean][] = [];
+  for (const ix of ROAD_GRID_LINES) {
+    for (const iz of ROAD_GRID_LINES) {
+      if (Math.abs(ix) === 480 && Math.abs(iz) === 480) continue;
+      sigPositions.push([ix + ROAD_WIDTH * 0.58, iz - ROAD_WIDTH * 0.58, (ix + iz) % 480 === 0]);
+    }
+  }
+  const sigPoleGeo = new THREE.CylinderGeometry(0.14, 0.2, 6.8, 6);
+  const sigArmGeo = new THREE.BoxGeometry(5.6, 0.18, 0.18);
+  const sigBoxGeo = new THREE.BoxGeometry(0.45, 1.05, 0.35);
+  const sigLampGeo = new THREE.SphereGeometry(0.16, 6, 6);
+  const sigPoles = new THREE.InstancedMesh(sigPoleGeo, sigPoleMat, sigPositions.length);
+  const sigArms = new THREE.InstancedMesh(sigArmGeo, sigPoleMat, sigPositions.length);
+  const sigBoxes = new THREE.InstancedMesh(sigBoxGeo, sigPoleMat, sigPositions.length);
+  const sigLampsG = new THREE.InstancedMesh(sigLampGeo, sigGreenMat, sigPositions.length);
+  const sigLampsR = new THREE.InstancedMesh(sigLampGeo, sigRedMat, sigPositions.length);
+  for (let i = 0; i < sigPositions.length; i++) {
+    const [sx, sz, green] = sigPositions[i];
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.position.set(sx, 3.4, sz);
+    dummy.updateMatrix();
+    sigPoles.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(sx - 2.6, 6.5, sz);
+    dummy.updateMatrix();
+    sigArms.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(sx - 4.4, 6.1, sz);
+    dummy.updateMatrix();
+    sigBoxes.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(sx - 4.4, green ? 5.82 : 6.38, sz + 0.18);
+    dummy.updateMatrix();
+    if (green) {
+      sigLampsG.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(0, -999, 0);
+      dummy.updateMatrix();
+      sigLampsR.setMatrixAt(i, dummy.matrix);
+    } else {
+      sigLampsR.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(0, -999, 0);
+      dummy.updateMatrix();
+      sigLampsG.setMatrixAt(i, dummy.matrix);
+    }
+  }
+  for (const im of [sigPoles, sigArms, sigBoxes, sigLampsG, sigLampsR]) {
+    im.instanceMatrix.needsUpdate = true;
+    group.add(im);
+  }
+
+  // 10. Distant Layered Metropolitan Skyline Silhouette Ring across the Bay
+  const skyTowerCount = 68;
+  const skyTowerMat = new THREE.MeshStandardMaterial({
+    color: 0x070d1c,
+    roughness: 0.78,
+    metalness: 0.25,
+    envMapIntensity: 0.2,
+  });
+  const skyTowers = new THREE.InstancedMesh(boxGeo, skyTowerMat, skyTowerCount);
+  for (let i = 0; i < skyTowerCount; i++) {
+    const a = (i / skyTowerCount) * Math.PI * 2 + (rand() - 0.5) * 0.06;
+    const dist = 1080 + rand() * 340;
+    const th = 75 + rand() * 210;
+    const tw = 38 + rand() * 58;
+    dummy.position.set(Math.cos(a) * dist, th * 0.5 - 2, Math.sin(a) * dist);
+    dummy.scale.set(tw, th, tw * 0.85);
+    dummy.rotation.set(0, -a, 0);
+    dummy.updateMatrix();
+    skyTowers.setMatrixAt(i, dummy.matrix);
+  }
+  skyTowers.instanceMatrix.needsUpdate = true;
+  group.add(skyTowers);
 
   return {
     group,

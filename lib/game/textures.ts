@@ -23,7 +23,7 @@ export function createAsphaltTextures(maxAniso: number): {
   colorCanvas.height = size;
   const ctx = colorCanvas.getContext('2d')!;
 
-  ctx.fillStyle = '#090d14';
+  ctx.fillStyle = '#0e1013';
   ctx.fillRect(0, 0, size, size);
 
   // Subtle tonal asphalt patches (older vs resurfaced bitumen)
@@ -32,9 +32,9 @@ export function createAsphaltTextures(maxAniso: number): {
     const py = rand() * size;
     const rad = 80 + rand() * 180;
     const grad = ctx.createRadialGradient(px, py, 10, px, py, rad);
-    const v = 6 + Math.floor(rand() * 12);
-    grad.addColorStop(0, `rgba(${v},${v + 2},${v + 6},0.48)`);
-    grad.addColorStop(1, 'rgba(9,13,20,0)');
+    const v = 9 + Math.floor(rand() * 14);
+    grad.addColorStop(0, `rgba(${v},${v + 1},${v + 2},0.48)`);
+    grad.addColorStop(1, 'rgba(14,16,19,0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
   }
@@ -43,9 +43,9 @@ export function createAsphaltTextures(maxAniso: number): {
   for (let i = 0; i < 28000; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const v = 8 + Math.floor(rand() * 24);
+    const v = 12 + Math.floor(rand() * 24);
     const s = rand() > 0.72 ? 2 : 1;
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
+    ctx.fillStyle = `rgb(${v},${v + 1},${v + 2})`;
     ctx.fillRect(x, y, s, s);
   }
 
@@ -346,33 +346,32 @@ export function createHeadlightPoolTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, w, h);
 
-  // Soft wide expanding beam cone fading smoothly downrange (bottom=near car, top=far)
-  const g = ctx.createLinearGradient(0, h, 0, 0);
-  g.addColorStop(0, 'rgba(220,240,255,0.42)');
-  g.addColorStop(0.35, 'rgba(180,220,255,0.18)');
-  g.addColorStop(0.75, 'rgba(160,210,255,0.04)');
-  g.addColorStop(1, 'rgba(160,210,255,0)');
+  // Soft twin feathered elliptical LED projector light pools (zero hard clipped edges)
+  for (const cx of [w * 0.34, w * 0.66]) {
+    ctx.save();
+    ctx.translate(cx, h * 0.72);
+    ctx.scale(0.55, 1.0);
+    const r = h * 0.52;
+    const g = ctx.createRadialGradient(0, r * 0.32, r * 0.04, 0, -r * 0.25, r);
+    g.addColorStop(0, 'rgba(255,250,240,0.48)');
+    g.addColorStop(0.28, 'rgba(226,238,255,0.22)');
+    g.addColorStop(0.65, 'rgba(190,215,245,0.06)');
+    g.addColorStop(1, 'rgba(180,205,240,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, -r * 0.2, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(w * 0.36, h);
-  ctx.lineTo(w * 0.64, h);
-  ctx.lineTo(w * 0.96, 0);
-  ctx.lineTo(w * 0.04, 0);
-  ctx.closePath();
-  ctx.clip();
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
-
-  // Wide soft horizontal feather mask
+  // Smooth fade-out right at bumper edge and far edge so zero polygon seams appear
   ctx.globalCompositeOperation = 'destination-in';
-  const sideMask = ctx.createLinearGradient(0, 0, w, 0);
-  sideMask.addColorStop(0, 'rgba(0,0,0,0)');
-  sideMask.addColorStop(0.36, 'rgba(0,0,0,1)');
-  sideMask.addColorStop(0.64, 'rgba(0,0,0,1)');
-  sideMask.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = sideMask;
+  const vMask = ctx.createLinearGradient(0, h, 0, 0);
+  vMask.addColorStop(0, 'rgba(0,0,0,0)');
+  vMask.addColorStop(0.14, 'rgba(0,0,0,1)');
+  vMask.addColorStop(0.75, 'rgba(0,0,0,0.65)');
+  vMask.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = vMask;
   ctx.fillRect(0, 0, w, h);
 
   return new THREE.CanvasTexture(canvas);

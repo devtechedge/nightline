@@ -473,124 +473,291 @@ export function buildVehicleMesh(
     roughness: 0.2,
   });
 
-  // 1. Sculpted Multi-Station Lower Chassis (smooth curved nose, fenders, waist, rear haunch)
+  // 1. True Smooth Parametric Multi-Station Lofted Sports-Coupe Body (zero diagonal ExtrudeGeometry creases!)
   const archR = wheelR * 1.13;
-  const fAxleX = -wbHalf;
-  const rAxleX = wbHalf;
+  const buildSmoothLoftedChassis = (): THREE.BufferGeometry => {
+    const nz = 30;
+    const nt = 24;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
 
-  const sideShape = new THREE.Shape();
-  // Bottom edge with real wheel-arch cutouts!
-  sideShape.moveTo(-halfL + 0.1, sillY + 0.08);
-  sideShape.lineTo(fAxleX - archR, sillY + 0.02);
-  sideShape.absarc(fAxleX, wheelR, archR, Math.PI, 0, true);
-  sideShape.lineTo(rAxleX - archR, sillY);
-  sideShape.absarc(rAxleX, wheelR, archR, Math.PI, 0, true);
-  sideShape.lineTo(halfL - 0.12, sillY + 0.14);
-  // Rear fascia curving upward cleanly
-  sideShape.quadraticCurveTo(halfL + 0.04, sillY + lowerH * 0.45, halfL - 0.08, sillY + lowerH * 1.02);
-  // Sculpted rear deck / haunch
-  sideShape.quadraticCurveTo(halfL - 0.55, sillY + lowerH * 1.18, rAxleX - 0.22, sillY + lowerH * 1.14);
-  // Smooth door beltline
-  sideShape.quadraticCurveTo(0, sillY + lowerH * 1.05, fAxleX + 0.45, sillY + lowerH * 1.04);
-  // Curved sloped aerodynamic hood crest down to nose
-  sideShape.quadraticCurveTo(
-    fAxleX - 0.25,
-    sillY + lowerH * (0.94 - g.hoodSlope * 0.16),
-    -halfL + 0.14,
-    sillY + lowerH * 0.56,
-  );
-  // Aggressive undercut front bumper lip
-  sideShape.quadraticCurveTo(-halfL - 0.04, sillY + lowerH * 0.24, -halfL + 0.1, sillY + 0.08);
-  sideShape.closePath();
+    const maxBodyY = sillY + lowerH * 1.16;
 
-  const innerBodyW = bodyW * 0.86;
-  const chassisGeo = new THREE.ExtrudeGeometry(sideShape, {
-    depth: innerBodyW,
-    bevelEnabled: true,
-    bevelThickness: 0.12,
-    bevelSize: 0.06,
-    bevelSegments: 4,
-    curveSegments: 16,
-  });
-  chassisGeo.translate(0, 0, -innerBodyW * 0.5);
-  chassisGeo.rotateY(-Math.PI / 2); // shape -X nose -> -Z forward!
+    // Smooth longitudinal profile helpers (zNorm: -1 nose -> +1 tail)
+    const sampleProfile = (zNorm: number) => {
+      const z = zNorm * halfL;
+
+      // Bottom edge: low front chin, rocker between axles, gentle rear diffuser kickup
+      let yBot = sillY + 0.04;
+      if (zNorm < -0.78) {
+        yBot += Math.pow((-zNorm - 0.78) / 0.22, 1.5) * 0.09;
+      } else if (zNorm > 0.72) {
+        yBot += Math.pow((zNorm - 0.72) / 0.28, 1.6) * 0.14;
+      }
+
+      // Top shoulder/beltline/hood/deck profile
+      let yTop = sillY + lowerH * 1.04;
+      if (zNorm < -0.32) {
+        // Sloped aerodynamic hood crest dropping smoothly to front nose
+        const t = (-zNorm - 0.32) / 0.68;
+        const drop = Math.pow(t, 1.35) * (0.48 + g.hoodSlope * 0.14);
+        yTop = sillY + lowerH * (1.04 - drop);
+      } else if (zNorm > 0.42) {
+        // Muscular rising rear haunch curving cleanly to tail decklid
+        const t = (zNorm - 0.42) / 0.58;
+        const hump = Math.sin(t * Math.PI * 0.85) * 0.14;
+        yTop = sillY + lowerH * (1.04 + hump - t * 0.1);
+      }
+
+      // Plan-view width: tapered aerodynamic nose, flared fenders over axles, sculpted concave door waist!
+      let hw = bodyW * 0.5;
+      if (zNorm < -0.58) {
+        hw *= 1 - Math.pow((-zNorm - 0.58) / 0.42, 1.7) * 0.18;
+      } else if (zNorm > 0.66) {
+        hw *= 1 - Math.pow((zNorm - 0.66) / 0.34, 1.7) * 0.12;
+      }
+      // Muscular wheel-arch shoulder flares right over front & rear axles
+      const dFront = Math.abs(z - -wbHalf) / (wheelR * 1.85);
+      const dRear = Math.abs(z - wbHalf) / (wheelR * 1.95);
+      const flare =
+        (dFront < 1 ? Math.pow(Math.cos(dFront * Math.PI * 0.5), 1.6) * 0.068 : 0) +
+        (dRear < 1 ? Math.pow(Math.cos(dRear * Math.PI * 0.5), 1.6) * 0.088 : 0);
+      // Subtle sculpted door waist tuck between axles
+      const waist = Math.abs(zNorm) < 0.36 ? Math.cos((zNorm / 0.36) * Math.PI * 0.5) * 0.045 : 0;
+      hw = hw * (1 + flare - waist);
+
+      return { z, yBot, yTop, hw };
+    };
+
+    // Superellipse ring parameterized counter-clockwise looking from -Z toward +Z
+    for (let iz = 0; iz <= nz; iz++) {
+      const zNorm = -1 + (iz / nz) * 2;
+      const { z, yBot, yTop, hw } = sampleProfile(zNorm);
+      const midY = (yBot + yTop) * 0.5;
+      const hh = (yTop - yBot) * 0.5;
+
+      // Nose/tail longitudinal softening
+      const endRound = Math.abs(zNorm) > 0.9 ? 1 - Math.pow((Math.abs(zNorm) - 0.9) / 0.1, 2) * 0.24 : 1;
+
+      for (let it = 0; it <= nt; it++) {
+        const u = it / nt;
+        const a = u * Math.PI * 2;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        // Squircle exponent creates crisp modern automotive shoulders instead of a sausage
+        const px = Math.sign(ca) * Math.pow(Math.abs(ca), 0.52);
+        const py = Math.sign(sa) * Math.pow(Math.abs(sa), 0.46);
+
+        let x = px * hw * endRound;
+        let y = midY + py * hh * (0.94 + endRound * 0.06);
+
+        // Sculpted upper fender/beltline tumblehome so light rolls cleanly down the flanks
+        const yNorm = Math.max(0, Math.min(1, (y - yBot) / Math.max(0.08, yTop - yBot)));
+        if (yNorm > 0.55) {
+          x *= 1 - Math.pow((yNorm - 0.55) / 0.45, 1.8) * 0.085;
+        }
+        // Subtle lower rocker pinch under doors
+        if (yNorm < 0.28) {
+          x *= 1 - Math.pow((0.28 - yNorm) / 0.28, 1.5) * 0.09;
+        }
+        // Slight central hood/deck crown camber for liquid specular highlight across width
+        if (yNorm > 0.72) {
+          const xFrac = Math.min(1, Math.abs(px));
+          y += (1 - xFrac * xFrac) * 0.055;
+        }
+
+        // Carve crisp circular wheel-well clearance pockets around front & rear axles
+        for (const ax of [-wbHalf, wbHalf]) {
+          const dz = z - ax;
+          const dy = y - wheelR;
+          const d = Math.hypot(dz, dy);
+          if (d < archR * 1.08 && Math.abs(x) > trackHalf * 0.52) {
+            const blend = 1 - Math.max(0, Math.min(1, (d - archR * 0.85) / (archR * 0.23)));
+            x *= 1 - blend * 0.48;
+          }
+        }
+
+        // Gently wrap nose/tail corners back into bumpers
+        const zWrap = Math.abs(zNorm) > 0.85 ? -Math.sign(zNorm) * Math.pow(Math.abs(px), 2.2) * 0.14 : 0;
+
+        positions.push(x, Math.min(maxBodyY + 0.08, y), z + zWrap);
+        // Planar top/side livery UV mapping aligned with car length
+        uvs.push(u, (zNorm + 1) * 0.5);
+      }
+    }
+
+    const ring = nt + 1;
+    for (let iz = 0; iz < nz; iz++) {
+      for (let it = 0; it < nt; it++) {
+        const a = iz * ring + it;
+        const b = a + 1;
+        const c = (iz + 1) * ring + it;
+        const d = c + 1;
+        // Outward CCW winding when theta increases +X -> +Y -> -X -> -Y looking toward +Z
+        indices.push(a, b, c);
+        indices.push(b, d, c);
+      }
+    }
+
+    // Cap front nose & rear tail seamlessly
+    const addCap = (iz: number, zOffset: number, flip: boolean) => {
+      const p = sampleProfile(iz === 0 ? -1 : 1);
+      const centerIdx = positions.length / 3;
+      positions.push(0, (p.yBot + p.yTop) * 0.5, p.z + zOffset);
+      uvs.push(0.5, iz === 0 ? 0 : 1);
+      for (let it = 0; it < nt; it++) {
+        const a = iz * ring + it;
+        const b = a + 1;
+        if (flip) indices.push(centerIdx, b, a);
+        else indices.push(centerIdx, a, b);
+      }
+    };
+    addCap(0, -0.02, false);
+    addCap(nz, 0.02, true);
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  const chassisGeo = buildSmoothLoftedChassis();
   const chassisMesh = new THREE.Mesh(chassisGeo, bodyPaintMat);
   chassisMesh.castShadow = true;
   chassisMesh.receiveShadow = true;
   bodyGroup.add(chassisMesh);
 
-  // Sculpted dark wheel-well inner liners inside every arch so wheels never look hollow
+  // Dark deep wheel-well arch liners + sculpted painted widebody fender lips around all 4 wheels
   for (const ax of [-wbHalf, wbHalf]) {
-    const liner = new THREE.Mesh(
-      new THREE.CylinderGeometry(archR * 0.96, archR * 0.96, bodyW * 0.88, 20, 1, true, 0, Math.PI),
-      darkTrimMat,
-    );
-    liner.rotation.z = Math.PI / 2;
-    liner.rotation.x = Math.PI / 2;
-    liner.position.set(0, wheelR, ax);
-    bodyGroup.add(liner);
-
-    // Flared sculpted fender over-arches (grow wider on widebody body kits!)
-    const flareW = 0.07 + customization.bodyKit * 0.045;
     for (const side of [-1, 1]) {
+      const drum = new THREE.Mesh(
+        new THREE.CylinderGeometry(archR * 0.97, archR * 0.97, g.wheelWidth * 0.95, 22, 1, true),
+        darkTrimMat,
+      );
+      drum.rotation.z = Math.PI / 2;
+      drum.position.set(side * (trackHalf * 0.82), wheelR, ax);
+      bodyGroup.add(drum);
+
+      // Flared sculpted fender over-arch lip (expands with bodyKit upgrades!)
+      const flareW = 0.068 + customization.bodyKit * 0.04;
       const flare = new THREE.Mesh(
-        new THREE.TorusGeometry(archR * 1.02, flareW, 8, 20, Math.PI),
+        new THREE.TorusGeometry(archR * 1.01, flareW, 10, 24, Math.PI),
         customization.bodyKit >= 2 ? carbonMat : bodyPaintMat,
       );
       flare.rotation.y = Math.PI / 2;
-      flare.position.set(side * (bodyW * 0.455 + customization.bodyKit * 0.015), wheelR, ax);
+      flare.position.set(side * (bodyW * 0.472 + customization.bodyKit * 0.015), wheelR, ax);
       bodyGroup.add(flare);
     }
   }
 
   // Flush sculpted hood center vent (sits neatly inside sloped hood contour)
   if (customization.hood > 0 && !options.isPolice) {
-    const ventW = bodyW * (customization.hood === 2 ? 0.46 : 0.3);
-    const hoodVent = new THREE.Mesh(new THREE.BoxGeometry(ventW, 0.025, g.length * 0.18), carbonMat);
-    hoodVent.position.set(0, sillY + lowerH * 0.91, -halfL + g.length * 0.23);
-    hoodVent.rotation.x = 0.22 + g.hoodSlope * 0.14;
+    const ventW = bodyW * (customization.hood === 2 ? 0.44 : 0.28);
+    const hoodVent = new THREE.Mesh(new THREE.BoxGeometry(ventW, 0.025, g.length * 0.17), carbonMat);
+    hoodVent.position.set(0, sillY + lowerH * 0.96, -halfL + g.length * 0.24);
+    hoodVent.rotation.x = 0.24 + g.hoodSlope * 0.12;
     bodyGroup.add(hoodVent);
   }
 
-  // 2. Sculpted Fastback Cabin Greenhouse + Solid Body-Colored Roof & Flush A/B/C Pillars
-  const cHalf = g.cabinLength * 0.54;
-  const cabinBaseY = sillY + lowerH * 1.02;
-  const roofH = g.cabinHeight * 0.96;
-  const rakeFront = g.archetype === 'hypercar' || g.archetype === 'supercar' ? 0.78 : 0.56;
-  const rakeRear = g.archetype === 'muscle' || g.archetype === 'jdm' || g.archetype === 'gt' ? 0.76 : 0.52;
+  // 2. Smooth Parametric Fastback Cabin Greenhouse (continuous curved wrap-around glass + tumblehome)
+  const cHalf = g.cabinLength * 0.56;
+  const cabinBaseY = sillY + lowerH * 0.96;
+  const roofH = g.cabinHeight * 0.94;
+  const rakeFront = g.archetype === 'hypercar' || g.archetype === 'supercar' ? 0.82 : 0.62;
+  const rakeRear = g.archetype === 'muscle' || g.archetype === 'jdm' || g.archetype === 'gt' ? 0.82 : 0.58;
+  const cabinW = bodyW * 0.8;
+  const tumblehome = 0.74;
 
-  const cabinShape = new THREE.Shape();
-  cabinShape.moveTo(-cHalf, 0);
-  cabinShape.quadraticCurveTo(-cHalf + rakeFront * 0.55, roofH * 0.68, -cHalf + rakeFront, roofH);
-  cabinShape.quadraticCurveTo(0, roofH * 1.08, cHalf - rakeRear, roofH * 0.96);
-  cabinShape.quadraticCurveTo(cHalf - rakeRear * 0.4, roofH * 0.52, cHalf, 0.04);
-  cabinShape.closePath();
+  const buildSmoothCabinGlass = (): THREE.BufferGeometry => {
+    const nz = 20;
+    const nt = 20;
+    const positions: number[] = [];
+    const indices: number[] = [];
 
-  const cabinW = bodyW * 0.74;
-  const cabinGeo = new THREE.ExtrudeGeometry(cabinShape, {
-    depth: cabinW,
-    bevelEnabled: true,
-    bevelThickness: 0.06,
-    bevelSize: 0.04,
-    bevelSegments: 3,
-    curveSegments: 14,
-  });
-  cabinGeo.translate(0, 0, -cabinW * 0.5);
-  cabinGeo.rotateY(-Math.PI / 2);
+    for (let iz = 0; iz <= nz; iz++) {
+      const zNorm = -1 + (iz / nz) * 2;
+      const zLocal = zNorm * cHalf;
+      // Smooth fastback arch height profile along cabin length
+      let hFrac = 1.0;
+      if (zLocal < -cHalf + rakeFront) {
+        const t = Math.max(0, (zLocal + cHalf) / rakeFront);
+        hFrac = Math.pow(Math.sin(t * Math.PI * 0.5), 0.72);
+      } else if (zLocal > cHalf - rakeRear) {
+        const t = Math.max(0, (cHalf - zLocal) / rakeRear);
+        hFrac = Math.pow(Math.sin(t * Math.PI * 0.5), 0.82);
+      } else {
+        // Gentle crowned roof arch center
+        const mid = (zLocal + (cHalf - rakeRear) - (-cHalf + rakeFront)) / Math.max(0.2, cHalf * 2 - rakeFront - rakeRear);
+        hFrac = 1.0 + Math.sin(Math.max(0, Math.min(1, mid)) * Math.PI) * 0.08;
+      }
+      const h = Math.max(0.06, roofH * hFrac);
+      const baseHW = cabinW * 0.5 * (1 - Math.pow(Math.abs(zNorm), 2.6) * 0.16);
+
+      for (let it = 0; it <= nt; it++) {
+        const a = (it / nt) * Math.PI; // upper dome 0 (right) -> PI (left)
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const px = Math.sign(ca) * Math.pow(Math.abs(ca), 0.55);
+        const py = Math.pow(Math.max(0, sa), 0.52);
+
+        const x = px * baseHW * (1 - py * (1 - tumblehome));
+        const y = py * h;
+        // Slight curved windscreen wrap along front/rear glass corners
+        const zWrap = -Math.sign(zNorm) * Math.pow(Math.abs(px), 2.2) * (Math.abs(zNorm) > 0.7 ? 0.08 : 0);
+        positions.push(x, y, zLocal + zWrap);
+      }
+    }
+
+    const ring = nt + 1;
+    for (let iz = 0; iz < nz; iz++) {
+      for (let it = 0; it < nt; it++) {
+        const a = iz * ring + it;
+        const b = a + 1;
+        const c = (iz + 1) * ring + it;
+        const d = c + 1;
+        indices.push(a, b, c);
+        indices.push(b, d, c);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  const cabinGeo = buildSmoothCabinGlass();
   const cabinMesh = new THREE.Mesh(cabinGeo, glassMat);
   cabinMesh.position.set(0, cabinBaseY, g.cabinOffset);
   cabinMesh.castShadow = true;
   bodyGroup.add(cabinMesh);
 
-  // Sculpted body-colored roof skin arching above the glass
-  const roofPanel = new THREE.Mesh(
-    new THREE.BoxGeometry(cabinW * 0.96, 0.055, Math.max(0.45, cHalf * 2 - rakeFront - rakeRear + 0.08)),
-    options.isPolice ? darkTrimMat : bodyPaintMat,
-  );
-  roofPanel.position.set(0, cabinBaseY + roofH * 1.01, g.cabinOffset + (rakeFront - rakeRear) * 0.5);
+  // Sculpted body-colored curved roof cap skin matching tumblehome width
+  const roofW = cabinW * tumblehome * 0.92;
+  const roofLen = Math.max(0.55, cHalf * 2 - rakeFront - rakeRear + 0.16);
+  const roofGeo = new THREE.BoxGeometry(roofW, 0.06, roofLen, 8, 1, 6);
+  {
+    const rp = roofGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < rp.count; i++) {
+      const rx = rp.getX(i);
+      const ry = rp.getY(i);
+      const rz = rp.getZ(i);
+      const xN = rx / Math.max(0.1, roofW * 0.5);
+      const zN = rz / Math.max(0.1, roofLen * 0.5);
+      rp.setY(i, ry + (1 - xN * xN) * 0.045 + (1 - zN * zN) * 0.035);
+    }
+    rp.needsUpdate = true;
+    roofGeo.computeVertexNormals();
+  }
+  const roofPanel = new THREE.Mesh(roofGeo, options.isPolice ? darkTrimMat : bodyPaintMat);
+  roofPanel.position.set(0, cabinBaseY + roofH * 1.0, g.cabinOffset + (rakeFront - rakeRear) * 0.5);
   bodyGroup.add(roofPanel);
 
-  // Exact point-to-point pillar builder so A/B/C pillars sit 100% flush on glass edges
+  // Exact point-to-point pillar builder matching tumblehome-pinched glass corners
   const addPillar = (pA: THREE.Vector3, pB: THREE.Vector3, thicknessX: number, thicknessZ: number, mat: THREE.Material) => {
     const dir = new THREE.Vector3().subVectors(pB, pA);
     const len = dir.length();
@@ -601,43 +768,44 @@ export function buildVehicleMesh(
   };
 
   for (const side of [-1, 1]) {
-    const px = side * (cabinW * 0.5 + 0.028);
-    // A-pillar along exact front windshield slope
+    const botX = side * (cabinW * 0.48);
+    const topX = side * (cabinW * tumblehome * 0.48);
+    // A-pillar leaning inward & backward flush along windshield
     addPillar(
-      new THREE.Vector3(px, cabinBaseY + 0.02, g.cabinOffset - cHalf + 0.02),
-      new THREE.Vector3(px, cabinBaseY + roofH * 0.98, g.cabinOffset - cHalf + rakeFront),
-      0.048,
-      0.065,
+      new THREE.Vector3(botX, cabinBaseY + 0.02, g.cabinOffset - cHalf + 0.04),
+      new THREE.Vector3(topX, cabinBaseY + roofH * 1.0, g.cabinOffset - cHalf + rakeFront),
+      0.046,
+      0.062,
       bodyPaintMat,
     );
-    // B-pillar flush vertical divider
+    // B-pillar flush leaning inward divider
     addPillar(
-      new THREE.Vector3(px, cabinBaseY + 0.04, g.cabinOffset + 0.04),
-      new THREE.Vector3(px, cabinBaseY + roofH * 0.98, g.cabinOffset + 0.04),
-      0.04,
-      0.072,
+      new THREE.Vector3(botX, cabinBaseY + 0.04, g.cabinOffset + 0.04),
+      new THREE.Vector3(topX, cabinBaseY + roofH * 1.0, g.cabinOffset + 0.04),
+      0.038,
+      0.068,
       darkTrimMat,
     );
-    // C-pillar along exact rear fastback slope
+    // C-pillar leaning inward & forward along fastback glass
     addPillar(
-      new THREE.Vector3(px, cabinBaseY + 0.04, g.cabinOffset + cHalf - 0.02),
-      new THREE.Vector3(px, cabinBaseY + roofH * 0.95, g.cabinOffset + cHalf - rakeRear),
-      0.056,
-      0.11,
+      new THREE.Vector3(botX, cabinBaseY + 0.04, g.cabinOffset + cHalf - 0.04),
+      new THREE.Vector3(topX, cabinBaseY + roofH * 0.98, g.cabinOffset + cHalf - rakeRear),
+      0.054,
+      0.1,
       bodyPaintMat,
     );
 
     // Aerodynamic stalk wing mirrors
     const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.036, 0.055), darkTrimMat);
-    stalk.position.set(side * (bodyW * 0.45), cabinBaseY + 0.06, g.cabinOffset - cHalf * 0.55);
+    stalk.position.set(side * (bodyW * 0.44), cabinBaseY + 0.06, g.cabinOffset - cHalf * 0.55);
     bodyGroup.add(stalk);
     const mirrorCap = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.088, 0.12), bodyPaintMat);
-    mirrorCap.position.set(side * (bodyW * 0.53), cabinBaseY + 0.09, g.cabinOffset - cHalf * 0.54);
+    mirrorCap.position.set(side * (bodyW * 0.52), cabinBaseY + 0.09, g.cabinOffset - cHalf * 0.54);
     bodyGroup.add(mirrorCap);
 
     // Recessed flush door handle
     const handle = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.03, 0.2), darkTrimMat);
-    handle.position.set(side * (bodyW * 0.49), sillY + lowerH * 0.84, g.cabinOffset + 0.16);
+    handle.position.set(side * (bodyW * 0.455), sillY + lowerH * 0.82, g.cabinOffset + 0.16);
     bodyGroup.add(handle);
   }
 

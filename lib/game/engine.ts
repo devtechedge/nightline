@@ -113,6 +113,9 @@ export class NightlineEngine {
   private trafficCars: TrafficCar[] = [];
 
   private checkpointGate!: THREE.Group;
+  private nextCheckpointGate!: THREE.Group;
+  private racingLineMesh!: THREE.InstancedMesh;
+  private cornerChevronGroup!: THREE.Group;
   private lockupBeacon!: THREE.Group;
   private extractBeacon!: THREE.Group;
 
@@ -245,40 +248,40 @@ export class NightlineEngine {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.25, 2200);
 
-    // Custom procedural Neon-City PMREM reflection environment (replaces bland grey studio box)
+    // Custom procedural neutral midnight reflection environment (crisp reflections without blue glare wash)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0x050a18);
-    // Overhead cool/warm streetlamp light strips
-    const envStripGeo = new THREE.PlaneGeometry(18, 2.2);
+    envScene.background = new THREE.Color(0x090b10);
+    // Overhead neutral cool-white & warm sodium streetlamp strips
+    const envStripGeo = new THREE.PlaneGeometry(18, 2.0);
     for (const z of [-12, -4, 4, 12]) {
       const m = new THREE.Mesh(
         envStripGeo,
-        new THREE.MeshBasicMaterial({ color: z < 0 ? 0xbae6fd : 0xfde68a, side: THREE.DoubleSide }),
+        new THREE.MeshBasicMaterial({ color: z < 0 ? 0xe2e8f0 : 0xfde68a, side: THREE.DoubleSide }),
       );
       m.position.set(0, 10, z);
       m.rotation.x = Math.PI / 2;
       envScene.add(m);
     }
-    // Side neon storefront reflection bands (subtle cyan left, magenta right — silky wet reflections without glare)
+    // Restrained side urban storefront reflection bands
     const sideLeft = new THREE.Mesh(
-      new THREE.PlaneGeometry(24, 2.8),
-      new THREE.MeshBasicMaterial({ color: 0x064e63, side: THREE.DoubleSide }),
+      new THREE.PlaneGeometry(24, 2.2),
+      new THREE.MeshBasicMaterial({ color: 0x134e4a, side: THREE.DoubleSide }),
     );
     sideLeft.position.set(-14, 2.0, 0);
     sideLeft.rotation.y = Math.PI / 2;
     envScene.add(sideLeft);
     const sideRight = new THREE.Mesh(
-      new THREE.PlaneGeometry(24, 2.8),
-      new THREE.MeshBasicMaterial({ color: 0x581c6b, side: THREE.DoubleSide }),
+      new THREE.PlaneGeometry(24, 2.2),
+      new THREE.MeshBasicMaterial({ color: 0x4c1d45, side: THREE.DoubleSide }),
     );
     sideRight.position.set(14, 2.0, 0);
     sideRight.rotation.y = -Math.PI / 2;
     envScene.add(sideRight);
-    // Subtle horizon glow ring
+    // Muted steel horizon band so asphalt stays obsidian charcoal
     const horizon = new THREE.Mesh(
       new THREE.CylinderGeometry(18, 18, 4, 24, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0x1e3a8a, side: THREE.BackSide }),
+      new THREE.MeshBasicMaterial({ color: 0x1a2230, side: THREE.BackSide }),
     );
     horizon.position.y = 0;
     envScene.add(horizon);
@@ -316,8 +319,8 @@ export class NightlineEngine {
     }
     this.scene.add(this.keyLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x22d3ee, 0.78);
-    this.rimLight.position.set(-140, 80, -160);
+    this.rimLight = new THREE.DirectionalLight(0x64748b, 0.28);
+    this.rimLight.position.set(-140, 120, -160);
     this.scene.add(this.rimLight);
 
     this.applyWeatherMood(this.save.settings.weather);
@@ -408,56 +411,91 @@ export class NightlineEngine {
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(54, 54),
       new THREE.MeshStandardMaterial({
-        color: 0x334155,
+        color: 0x475569,
         map: this.garageFloorTex,
-        roughness: 0.45,
-        metalness: 0.28,
-        envMapIntensity: 0.24,
+        roughness: 0.42,
+        metalness: 0.25,
+        envMapIntensity: 0.35,
       }),
     );
     floor.rotation.x = -Math.PI / 2;
     this.garageGroup.add(floor);
 
-    // Elevated rotating plinth turntable
+    // Elevated rotating plinth turntable with beveled aluminum rim
     const plinth = new THREE.Mesh(
-      new THREE.CylinderGeometry(4.2, 4.5, 0.28, 48),
+      new THREE.CylinderGeometry(4.15, 4.5, 0.28, 48),
       new THREE.MeshStandardMaterial({
-        color: 0x090f1b,
-        roughness: 0.36,
-        metalness: 0.45,
-        envMapIntensity: 0.3,
+        color: 0x111722,
+        roughness: 0.32,
+        metalness: 0.55,
+        envMapIntensity: 0.42,
       }),
     );
     plinth.position.y = 0.14;
     this.garageGroup.add(plinth);
 
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(4.32, 0.06, 8, 64),
-      new THREE.MeshBasicMaterial({ color: 0x22d3ee }),
+      new THREE.TorusGeometry(4.28, 0.045, 8, 64),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
     );
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.26;
     this.garageGroup.add(ring);
 
-    // Overhead geometric LED light bars framing the car cleanly
-    const lightBarMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
-    for (const bx of [-2.8, 0, 2.8]) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 8.5), lightBarMat);
-      bar.position.set(bx, 5.2, 0);
-      this.garageGroup.add(bar);
+    // Overhead suspended softbox studio canopy framing the coupe curves
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.5, metalness: 0.8 });
+    const softboxMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
+    for (const bx of [-2.6, 0, 2.6]) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.1, 7.2), softboxMat);
+      panel.position.set(bx, 5.2, 0);
+      this.garageGroup.add(panel);
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.18, 7.45), frameMat);
+      housing.position.set(bx, 5.34, 0);
+      this.garageGroup.add(housing);
     }
 
-    const studioSpot = new THREE.PointLight(0xe0f2fe, 2.4, 18);
-    studioSpot.position.set(0, 4.8, 0);
+    // Architectural studio cyclorama wall + vertical slate ribs & subtle backlit LED accents
+    const wall = new THREE.Mesh(
+      new THREE.CylinderGeometry(16, 16, 10, 40, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x111621, roughness: 0.86, metalness: 0.18, side: THREE.BackSide }),
+    );
+    wall.position.y = 5.0;
+    this.garageGroup.add(wall);
+
+    const ribGeo = new THREE.BoxGeometry(0.42, 9.2, 0.65);
+    const ribMat = new THREE.MeshStandardMaterial({ color: 0x1d2534, roughness: 0.65, metalness: 0.45 });
+    const accentGeo = new THREE.BoxGeometry(0.08, 4.6, 0.08);
+    const accentCyan = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const accentAmber = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const rx = Math.sin(a) * 15.2;
+      const rz = Math.cos(a) * 15.2;
+      const rib = new THREE.Mesh(ribGeo, ribMat);
+      rib.position.set(rx, 4.6, rz);
+      rib.rotation.y = a;
+      this.garageGroup.add(rib);
+
+      if (i % 2 === 0) {
+        const strip = new THREE.Mesh(accentGeo, i % 4 === 0 ? accentCyan : accentAmber);
+        strip.position.set(Math.sin(a) * 14.8, 2.7, Math.cos(a) * 14.8);
+        strip.rotation.y = a;
+        this.garageGroup.add(strip);
+      }
+    }
+
+    // Subtle overhead & side studio fill lights so bodywork reflections read cleanly
+    const studioSpot = new THREE.PointLight(0xf8fafc, 3.6, 26);
+    studioSpot.position.set(0, 4.9, 0.4);
     this.garageGroup.add(studioSpot);
 
-    // Subtle dark showroom backdrop dome
-    const wall = new THREE.Mesh(
-      new THREE.CylinderGeometry(18, 18, 11, 32, 1, true),
-      new THREE.MeshStandardMaterial({ color: 0x090f1d, roughness: 0.85, metalness: 0.2, side: THREE.BackSide }),
-    );
-    wall.position.y = 5.5;
-    this.garageGroup.add(wall);
+    const studioRim = new THREE.PointLight(0xf59e0b, 2.2, 22);
+    studioRim.position.set(-7.5, 2.2, -6.5);
+    this.garageGroup.add(studioRim);
+
+    const studioFill = new THREE.PointLight(0x7dd3fc, 2.0, 22);
+    studioFill.position.set(8.0, 2.0, 6.0);
+    this.garageGroup.add(studioFill);
 
     this.garageCarAnchor = new THREE.Group();
     this.garageCarAnchor.position.y = 0.28;
@@ -484,6 +522,59 @@ export class NightlineEngine {
     this.checkpointGate.add(leftPost, rightPost, topBar, pad);
     this.checkpointGate.visible = false;
     this.scene.add(this.checkpointGate);
+
+    // Dimmer preview gate showing the *next* intersection turn around the corner
+    this.nextCheckpointGate = new THREE.Group();
+    const nMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.45 });
+    const nLeft = new THREE.Mesh(new THREE.BoxGeometry(0.6, 8.5, 0.6), nMat);
+    nLeft.position.set(-10.5, 4.25, 0);
+    const nRight = new THREE.Mesh(new THREE.BoxGeometry(0.6, 8.5, 0.6), nMat);
+    nRight.position.set(10.5, 4.25, 0);
+    const nTop = new THREE.Mesh(new THREE.BoxGeometry(22, 0.6, 0.6), nMat);
+    nTop.position.set(0, 8.5, 0);
+    this.nextCheckpointGate.add(nLeft, nRight, nTop);
+    this.nextCheckpointGate.visible = false;
+    this.scene.add(this.nextCheckpointGate);
+
+    // Sleek glowing asphalt racing-line chevrons guiding player smoothly down active road leg
+    const chevShape = new THREE.Shape();
+    chevShape.moveTo(0, 1.9);
+    chevShape.lineTo(1.75, -0.5);
+    chevShape.lineTo(1.05, -1.25);
+    chevShape.lineTo(0, 0.25);
+    chevShape.lineTo(-1.05, -1.25);
+    chevShape.lineTo(-1.75, -0.5);
+    chevShape.closePath();
+    const chevGeo = new THREE.ShapeGeometry(chevShape);
+    chevGeo.rotateX(-Math.PI / 2);
+    const chevMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.racingLineMesh = new THREE.InstancedMesh(chevGeo, chevMat, 60);
+    this.racingLineMesh.visible = false;
+    this.racingLineMesh.frustumCulled = false;
+    this.scene.add(this.racingLineMesh);
+
+    // High-visibility amber/white outer corner apex warning barrier boards on sharp turns
+    this.cornerChevronGroup = new THREE.Group();
+    const boardMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide });
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
+    for (let i = 0; i < 5; i++) {
+      const panel = new THREE.Group();
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.2, 0.18), postMat);
+      post.position.y = 1.1;
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.1, 0.12), boardMat);
+      sign.position.y = 1.8;
+      panel.add(post, sign);
+      panel.position.set((i - 2) * 3.6, 0, 0);
+      this.cornerChevronGroup.add(panel);
+    }
+    this.cornerChevronGroup.visible = false;
+    this.scene.add(this.cornerChevronGroup);
 
     this.lockupBeacon = new THREE.Group();
     const lBeam = new THREE.Mesh(
@@ -545,24 +636,24 @@ export class NightlineEngine {
   }
 
   public applyWeatherMood(weather: WeatherMode): void {
-    let bg = 0x050811;
-    let fogDensity = 0.0024;
-    let keyInt = 1.25;
-    let keyCol = 0xffe4b5;
-    let hemiSky = 0x2563eb;
-    let hemiGround = 0x050811;
-    let hemiInt = 0.56;
+    let bg = 0x070a10;
+    let fogDensity = 0.0022;
+    let keyInt = 1.3;
+    let keyCol = 0xffe8c2;
+    let hemiSky = 0x64748b;
+    let hemiGround = 0x080a0e;
+    let hemiInt = 0.54;
 
     if (weather === 'light-rain') {
-      bg = 0x060b18;
-      fogDensity = 0.0033;
-      keyInt = 1.05;
-      hemiInt = 0.6;
+      bg = 0x080b12;
+      fogDensity = 0.0031;
+      keyInt = 1.1;
+      hemiInt = 0.56;
     } else if (weather === 'heavy-rain') {
-      bg = 0x04070e;
-      fogDensity = 0.0044;
-      keyInt = 0.88;
-      hemiInt = 0.55;
+      bg = 0x05070c;
+      fogDensity = 0.0042;
+      keyInt = 0.92;
+      hemiInt = 0.5;
     } else if (weather === 'sunset') {
       bg = 0x261529;
       fogDensity = 0.002;
@@ -719,8 +810,12 @@ export class NightlineEngine {
     this.audio.unlock();
     this.activeEvent = event;
     this.clearAiRacers();
-    this.eventCountdown = event.type === 'drag' ? 0 : 3.2;
-    this.lastBeepSec = 4;
+    this.eventCountdown = event.type === 'drag' ? 0 : 3.0;
+    this.lastBeepSec = 3;
+    // Hide free-roam glowing event rings & vertical beams while racing!
+    for (const marker of this.city.eventMarkers.values()) {
+      marker.visible = false;
+    }
     this.raceTimer = 0;
     this.playerCheckpoint = 0;
     this.playerLap = 1;
@@ -777,13 +872,18 @@ export class NightlineEngine {
       const rightX = Math.cos(event.startHeading);
       const rightZ = -Math.sin(event.startHeading);
 
+      const gridOffsets: [number, number][] = [
+        [4.4, 8.5],
+        [-4.4, 8.5],
+        [4.4, 0.5],
+      ];
       for (let i = 0; i < count; i++) {
         const rv = i === 0 && rival ? rival : fallbackRivals[(i + event.week) % fallbackRivals.length];
         const vSpec = getVehicleSpec(rv.vehicleId);
-        const sideOffset = event.type === 'drag' ? 5.6 : (i % 2 === 0 ? 1 : -1) * 4.4;
-        const backOffset = event.type === 'drag' ? 0 : (i + 1) * 6.5;
-        const rx = event.startPos.x + rightX * sideOffset - fwdX * backOffset;
-        const rz = event.startPos.z + rightZ * sideOffset - fwdZ * backOffset;
+        const sideOffset = event.type === 'drag' ? 5.6 : (gridOffsets[i]?.[0] ?? 4.4);
+        const fwdOffset = event.type === 'drag' ? 0 : (gridOffsets[i]?.[1] ?? 8.5);
+        const rx = event.startPos.x + rightX * sideOffset + fwdX * fwdOffset;
+        const rz = event.startPos.z + rightZ * sideOffset + fwdZ * fwdOffset;
         const maxSpd = Math.max(210, vSpec.handling.maxSpeedKmh * (0.82 + event.week * 0.04));
 
         const racer = createAiRacer(
@@ -828,8 +928,15 @@ export class NightlineEngine {
     this.dragState = null;
     this.extractionState = null;
     this.checkpointGate.visible = false;
+    this.nextCheckpointGate.visible = false;
+    this.racingLineMesh.visible = false;
+    this.cornerChevronGroup.visible = false;
     this.lockupBeacon.visible = false;
     this.extractBeacon.visible = false;
+    // Restore free-roam event trigger rings when returning to open world
+    for (const marker of this.city.eventMarkers.values()) {
+      marker.visible = true;
+    }
     this.clearAiRacers();
   }
 
@@ -845,17 +952,113 @@ export class NightlineEngine {
   private updateCheckpointGate(): void {
     if (!this.activeEvent || this.activeEvent.type === 'extraction' || this.activeEvent.type === 'drag') {
       this.checkpointGate.visible = false;
+      this.nextCheckpointGate.visible = false;
+      this.racingLineMesh.visible = false;
+      this.cornerChevronGroup.visible = false;
       return;
     }
     const cps = this.activeEvent.checkpoints;
     if (cps.length === 0) return;
-    const cp = cps[this.playerCheckpoint % cps.length];
-    const nextCp = cps[(this.playerCheckpoint + 1) % cps.length];
+
+    const cpIdx = this.playerCheckpoint % cps.length;
+    const cp = cps[cpIdx];
+    const prevCp =
+      this.playerCheckpoint === 0 && this.playerLap === 1
+        ? this.activeEvent.startPos
+        : cps[(cpIdx - 1 + cps.length) % cps.length];
+    const hasNext = this.activeEvent.type === 'circuit' || this.activeEvent.type === 'rival' || cpIdx + 1 < cps.length;
+    const nextCp = hasNext ? cps[(cpIdx + 1) % cps.length] : null;
+
+    // Position primary active checkpoint gate
     this.checkpointGate.position.set(cp.x, 0, cp.z);
     if (nextCp && (nextCp.x !== cp.x || nextCp.z !== cp.z)) {
       this.checkpointGate.rotation.y = Math.atan2(-(nextCp.x - cp.x), -(nextCp.z - cp.z));
+    } else {
+      this.checkpointGate.rotation.y = Math.atan2(-(cp.x - prevCp.x), -(cp.z - prevCp.z));
     }
     this.checkpointGate.visible = true;
+
+    // Position dimmer preview gate at next checkpoint downrange
+    if (nextCp) {
+      this.nextCheckpointGate.position.set(nextCp.x, 0, nextCp.z);
+      const afterCp = cps[(cpIdx + 2) % cps.length];
+      if (afterCp && (afterCp.x !== nextCp.x || afterCp.z !== nextCp.z)) {
+        this.nextCheckpointGate.rotation.y = Math.atan2(-(afterCp.x - nextCp.x), -(afterCp.z - nextCp.z));
+      }
+      this.nextCheckpointGate.visible = true;
+    } else {
+      this.nextCheckpointGate.visible = false;
+    }
+
+    // Build dynamic ground racing-line chevrons along active road segment!
+    const segDx = cp.x - prevCp.x;
+    const segDz = cp.z - prevCp.z;
+    const segLen = Math.max(1, Math.hypot(segDx, segDz));
+    const dirX = segDx / segLen;
+    const dirZ = segDz / segLen;
+    const segHeading = Math.atan2(-dirX, -dirZ);
+    const count = Math.min(28, Math.max(1, Math.floor(segLen / 18)));
+    let instIdx = 0;
+
+    for (let i = 1; i <= count && instIdx < 60; i++) {
+      const frac = i / (count + 1);
+      const distFromStart = segLen * frac;
+      // Leave clearance right in front of the player's starting hood on leg 0
+      if (this.playerCheckpoint === 0 && this.playerLap === 1 && distFromStart < 20) continue;
+      _dummy.position.set(prevCp.x + segDx * frac, 0.065, prevCp.z + segDz * frac);
+      _dummy.rotation.set(0, segHeading, 0);
+      _dummy.scale.set(1, 1, 1);
+      _dummy.updateMatrix();
+      this.racingLineMesh.setMatrixAt(instIdx, _dummy.matrix);
+      const distLeft = segLen * (1 - frac);
+      // Shift chevron color cyan -> amber approaching braking zone before turn!
+      _color.setHex(nextCp && distLeft < 68 ? 0xf59e0b : 0x22d3ee);
+      this.racingLineMesh.setColorAt(instIdx, _color);
+      instIdx += 1;
+    }
+
+    // Also add 5 preview chevrons turning onto the next road leg
+    if (nextCp && instIdx < 60) {
+      const nDx = nextCp.x - cp.x;
+      const nDz = nextCp.z - cp.z;
+      const nLen = Math.max(1, Math.hypot(nDx, nDz));
+      const nDirX = nDx / nLen;
+      const nDirZ = nDz / nLen;
+      const nHeading = Math.atan2(-nDirX, -nDirZ);
+      for (let j = 1; j <= 5 && instIdx < 60; j++) {
+        _dummy.position.set(cp.x + nDirX * j * 18, 0.065, cp.z + nDirZ * j * 18);
+        _dummy.rotation.set(0, nHeading, 0);
+        _dummy.scale.set(0.92, 0.92, 0.92);
+        _dummy.updateMatrix();
+        this.racingLineMesh.setMatrixAt(instIdx, _dummy.matrix);
+        _color.setHex(0xe879f9);
+        this.racingLineMesh.setColorAt(instIdx, _color);
+        instIdx += 1;
+      }
+
+      // Place high-visibility corner apex warning barriers on the OUTSIDE shoulder of 90-deg turns!
+      const dot = dirX * nDirX + dirZ * nDirZ;
+      if (dot < 0.65) {
+        this.cornerChevronGroup.position.set(cp.x + dirX * 15, 0, cp.z + dirZ * 15);
+        this.cornerChevronGroup.rotation.y = Math.atan2(dirX, dirZ);
+        this.cornerChevronGroup.visible = true;
+      } else {
+        this.cornerChevronGroup.visible = false;
+      }
+    } else {
+      this.cornerChevronGroup.visible = false;
+    }
+
+    // Hide unused chevron instances
+    _dummy.position.set(0, -999, 0);
+    _dummy.scale.set(0.01, 0.01, 0.01);
+    _dummy.updateMatrix();
+    for (let k = instIdx; k < 60; k++) {
+      this.racingLineMesh.setMatrixAt(k, _dummy.matrix);
+    }
+    this.racingLineMesh.instanceMatrix.needsUpdate = true;
+    if (this.racingLineMesh.instanceColor) this.racingLineMesh.instanceColor.needsUpdate = true;
+    this.racingLineMesh.visible = true;
   }
 
   private spawnParticle(
@@ -1155,7 +1358,8 @@ export class NightlineEngine {
         this.playerCheckpoint += 1;
         this.audio.playCountdownBeep(false);
         if (this.playerCheckpoint >= cps.length) {
-          if (this.activeEvent.type === 'circuit' && this.playerLap < this.activeEvent.laps) {
+          const isLapRace = this.activeEvent.type === 'circuit' || this.activeEvent.type === 'rival';
+          if (isLapRace && this.playerLap < this.activeEvent.laps) {
             this.playerLap += 1;
             this.playerCheckpoint = 0;
           } else {
@@ -1179,23 +1383,41 @@ export class NightlineEngine {
       }
     }
 
-    // Step AI racers
+    // Step AI racers (strict road-corridor pure pursuit + peer separation + player bump check)
     if (this.activeEvent && this.activeEvent.type !== 'drag' && this.eventCountdown <= 0) {
       const cpLen = Math.max(1, this.activeEvent.checkpoints.length);
       const cpNow = this.activeEvent.checkpoints[this.playerCheckpoint % cpLen];
       const distPlayer = cpNow ? Math.hypot(this.physics.x - cpNow.x, this.physics.z - cpNow.z) : 0;
       const playerProgress = (this.playerLap - 1) * cpLen + this.playerCheckpoint - distPlayer * 0.002;
+      const isLapRace = this.activeEvent.type === 'circuit' || this.activeEvent.type === 'rival';
       for (const r of this.aiRacers) {
         stepAiRacer(
           r,
           this.activeEvent.checkpoints,
           this.activeEvent.laps,
-          this.activeEvent.type === 'circuit',
+          isLapRace,
           dt,
           this.raceTimer,
           playerProgress,
           this.save.settings.difficulty,
+          this.aiRacers,
+          this.activeEvent.startPos,
         );
+        // Wheel-to-wheel physical bump check with player
+        const dx = this.physics.x - r.x;
+        const dz = this.physics.z - r.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.01 && dist < 3.4) {
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const push = (3.4 - dist) * 0.55;
+          this.physics.x += nx * push;
+          this.physics.z += nz * push;
+          r.x -= nx * push * 0.7;
+          r.z -= nz * push * 0.7;
+          this.trauma = Math.min(1, this.trauma + 0.16);
+          this.audio.playCollision(8);
+        }
       }
     }
 
