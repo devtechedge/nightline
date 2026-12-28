@@ -104,6 +104,9 @@ export class NightlineEngine {
   private garageCarAnchor!: THREE.Group;
   private garageFloorTex: THREE.CanvasTexture | null = null;
   private smokeTex: THREE.CanvasTexture | null = null;
+  private dayEnvTex: THREE.WebGLRenderTarget | null = null;
+  private sunsetEnvTex: THREE.WebGLRenderTarget | null = null;
+  private nightEnvTex: THREE.WebGLRenderTarget | null = null;
   private playerRig!: VehicleRig;
   private garageRig: VehicleRig | null = null;
 
@@ -248,11 +251,87 @@ export class NightlineEngine {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.25, 2200);
 
-    // Custom procedural neutral midnight reflection environment (crisp reflections without blue glare wash)
+    // Bake distinct Day / Sunset / Night PMREM environment reflection cubemaps
+    // so car clearcoat, glass, chrome rims, and skyscrapers reflect real sky/horizon light!
     const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+
+    // 1. Sunny Daylight Environment Map (cerulean zenith, solar disc, cumulus bands, sunlit concrete bounce)
+    const dayEnv = new THREE.Scene();
+    dayEnv.background = new THREE.Color(0x88c0f0);
+    const daySkyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(24, 24, 16),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        vertexShader: `varying vec3 vD; void main() { vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `
+          varying vec3 vD;
+          void main() {
+            vec3 d = normalize(vD);
+            vec3 col;
+            if (d.y >= 0.0) {
+              vec3 horizon = vec3(0.89, 0.94, 0.98);
+              vec3 mid = vec3(0.45, 0.72, 0.96);
+              vec3 top = vec3(0.16, 0.44, 0.84);
+              col = mix(horizon, mid, smoothstep(0.0, 0.25, d.y));
+              col = mix(col, top, smoothstep(0.22, 0.85, d.y));
+              float sun = max(0.0, dot(d, normalize(vec3(0.46, 0.56, -0.68))));
+              col += vec3(1.0, 0.97, 0.88) * (pow(sun, 16.0) * 0.45 + smoothstep(0.992, 0.998, sun) * 1.4);
+            } else {
+              // Warm sunlit concrete/asphalt ground bounce with subtle horizon falloff
+              col = mix(vec3(0.62, 0.66, 0.71), vec3(0.32, 0.35, 0.4), clamp(-d.y * 1.8, 0.0, 1.0));
+            }
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    );
+    dayEnv.add(daySkyDome);
+    // Sunlit building reflection bands along equator for crisp realistic horizontal reflections on car flanks
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const bPanel = new THREE.Mesh(
+        new THREE.PlaneGeometry(8, 3.6),
+        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xc8d8e8 : 0xdfe6ee, side: THREE.DoubleSide }),
+      );
+      bPanel.position.set(Math.sin(a) * 16, 1.8, Math.cos(a) * 16);
+      bPanel.lookAt(0, 1.8, 0);
+      dayEnv.add(bPanel);
+    }
+    this.dayEnvTex = pmrem.fromScene(dayEnv, 0.02);
+
+    // 2. Golden Sunset Environment Map
+    const sunsetEnv = new THREE.Scene();
+    sunsetEnv.background = new THREE.Color(0xc97b63);
+    const sunsetDome = new THREE.Mesh(
+      new THREE.SphereGeometry(24, 24, 16),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        vertexShader: `varying vec3 vD; void main() { vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `
+          varying vec3 vD;
+          void main() {
+            vec3 d = normalize(vD);
+            vec3 col;
+            if (d.y >= 0.0) {
+              col = mix(vec3(0.98, 0.68, 0.42), vec3(0.62, 0.32, 0.46), smoothstep(0.0, 0.32, d.y));
+              col = mix(col, vec3(0.16, 0.19, 0.42), smoothstep(0.28, 0.85, d.y));
+              float sun = max(0.0, dot(d, normalize(vec3(-0.55, 0.16, -0.82))));
+              col += vec3(1.0, 0.8, 0.5) * (pow(sun, 12.0) * 0.6 + smoothstep(0.99, 0.998, sun) * 1.3);
+            } else {
+              col = mix(vec3(0.32, 0.25, 0.3), vec3(0.14, 0.13, 0.18), clamp(-d.y * 1.8, 0.0, 1.0));
+            }
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    );
+    sunsetEnv.add(sunsetDome);
+    this.sunsetEnvTex = pmrem.fromScene(sunsetEnv, 0.03);
+
+    // 3. Neutral Midnight / Studio Showroom Environment Map
     const envScene = new THREE.Scene();
     envScene.background = new THREE.Color(0x090b10);
-    // Overhead neutral cool-white & warm sodium streetlamp strips
     const envStripGeo = new THREE.PlaneGeometry(18, 2.0);
     for (const z of [-12, -4, 4, 12]) {
       const m = new THREE.Mesh(
@@ -263,7 +342,6 @@ export class NightlineEngine {
       m.rotation.x = Math.PI / 2;
       envScene.add(m);
     }
-    // Restrained side urban storefront reflection bands
     const sideLeft = new THREE.Mesh(
       new THREE.PlaneGeometry(24, 2.2),
       new THREE.MeshBasicMaterial({ color: 0x134e4a, side: THREE.DoubleSide }),
@@ -278,15 +356,16 @@ export class NightlineEngine {
     sideRight.position.set(14, 2.0, 0);
     sideRight.rotation.y = -Math.PI / 2;
     envScene.add(sideRight);
-    // Muted steel horizon band so asphalt stays obsidian charcoal
     const horizon = new THREE.Mesh(
       new THREE.CylinderGeometry(18, 18, 4, 24, 1, true),
       new THREE.MeshBasicMaterial({ color: 0x1a2230, side: THREE.BackSide }),
     );
     horizon.position.y = 0;
     envScene.add(horizon);
-    this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-    this.scene.environmentIntensity = 0.72;
+    this.nightEnvTex = pmrem.fromScene(envScene, 0.04);
+
+    this.scene.environment = this.dayEnvTex.texture;
+    this.scene.environmentIntensity = 0.92;
     pmrem.dispose();
 
     // Selective HDR Bloom pipeline for headlights, LED tailbars, streetlamps & neon signage
@@ -296,16 +375,16 @@ export class NightlineEngine {
       Math.max(1, Math.floor(width / (this.isSoftwareGl ? 2 : 1))),
       Math.max(1, Math.floor(height / (this.isSoftwareGl ? 2 : 1))),
     );
-    this.bloomPass = new UnrealBloomPass(bloomRes, 0.28, 0.36, 1.05);
+    this.bloomPass = new UnrealBloomPass(bloomRes, 0.04, 0.36, 1.05);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
-    // Warm/Cool 3-point lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0x38bdf8, 0x050811, 0.65);
+    // Warm/Cool 3-point lighting rig (tuned for directional sunlight & natural shadows)
+    this.hemiLight = new THREE.HemisphereLight(0xcbe8ff, 0x6b7280, 1.15);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xffe4b5, 1.22);
-    this.keyLight.position.set(120, 180, 90);
+    this.keyLight = new THREE.DirectionalLight(0xfff5e0, 2.65);
+    this.keyLight.position.set(140, 165, 105);
     if (this.renderer.shadowMap.enabled) {
       this.keyLight.castShadow = true;
       this.keyLight.shadow.mapSize.set(1024, 1024);
@@ -675,6 +754,18 @@ export class NightlineEngine {
     }
   }
 
+  private applyRigLighting(rig: VehicleRig, weather: WeatherMode): void {
+    const isDay = weather === 'day';
+    const isSunset = weather === 'sunset';
+    const showNightGlow = !isDay;
+    if (rig.headlightPool) rig.headlightPool.visible = showNightGlow;
+    if (rig.underglowLight) rig.underglowLight.visible = showNightGlow;
+    const headIntensity = isDay ? 0.38 : isSunset ? 1.35 : 3.6;
+    for (const hm of rig.headlightMats) {
+      hm.emissiveIntensity = headIntensity;
+    }
+  }
+
   public applyWeatherMood(weather: WeatherMode): void {
     const isDay = weather === 'day';
     let bg = 0x070a10;
@@ -697,28 +788,36 @@ export class NightlineEngine {
       hemiInt = 0.5;
     } else if (weather === 'sunset') {
       bg = 0xd98a6c;
-      fogDensity = 0.0014;
-      keyCol = 0xffc070;
-      keyInt = 2.4;
+      fogDensity = 0.00125;
+      keyCol = 0xffbd6b;
+      keyInt = 2.45;
       hemiSky = 0xfbbf72;
       hemiGround = 0x3b2c44;
-      hemiInt = 1.18;
+      hemiInt = 0.95;
     } else if (weather === 'day') {
-      bg = 0xa9d2f5;
-      fogDensity = 0.00068;
-      keyCol = 0xfffdf2;
-      keyInt = 3.2;
-      hemiSky = 0xdff2ff;
-      hemiGround = 0x6e7b88;
-      hemiInt = 1.75;
+      bg = 0xb4d5f2;
+      fogDensity = 0.00056;
+      keyCol = 0xfff6e3;
+      keyInt = 2.65;
+      hemiSky = 0xcfeaff;
+      hemiGround = 0x646e78;
+      hemiInt = 1.18;
     }
 
     this.scene.background = new THREE.Color(bg);
     this.scene.fog = new THREE.FogExp2(bg, fogDensity);
+    if (this.mode !== 'garage') {
+      const targetEnv = isDay
+        ? this.dayEnvTex
+        : weather === 'sunset'
+          ? this.sunsetEnvTex
+          : this.nightEnvTex;
+      if (targetEnv) this.scene.environment = targetEnv.texture;
+    }
     this.scene.environmentIntensity =
-      weather === 'day' ? 1.0 : weather === 'sunset' ? 0.85 : weather === 'heavy-rain' ? 0.62 : 0.72;
-    this.bloomPass && (this.bloomPass.strength = isDay ? 0.06 : weather === 'sunset' ? 0.14 : 0.34);
-    this.renderer && (this.renderer.toneMappingExposure = isDay ? 1.08 : 1.15);
+      weather === 'day' ? 0.92 : weather === 'sunset' ? 0.85 : weather === 'heavy-rain' ? 0.62 : 0.72;
+    this.bloomPass && (this.bloomPass.strength = isDay ? 0.04 : weather === 'sunset' ? 0.14 : 0.34);
+    this.renderer && (this.renderer.toneMappingExposure = isDay ? 1.02 : 1.15);
     this.keyLight.color.setHex(keyCol);
     this.keyLight.intensity = keyInt;
     this.hemiLight.color.setHex(hemiSky);
@@ -727,23 +826,10 @@ export class NightlineEngine {
     this.rainMesh && (this.rainMesh.visible = weather === 'light-rain' || weather === 'heavy-rain');
     this.city?.applyTimeOfDay(weather);
 
-    // Hide artificial ground headlight glare & underglow neon in bright sunny daylight
-    const showNightGlow = !isDay;
-    if (this.playerRig) {
-      if (this.playerRig.headlightPool) this.playerRig.headlightPool.visible = showNightGlow;
-      if (this.playerRig.underglowLight) this.playerRig.underglowLight.visible = showNightGlow;
-    }
-    for (const tc of this.trafficCars) {
-      if (tc.rig.headlightPool) tc.rig.headlightPool.visible = showNightGlow;
-      if (tc.rig.underglowLight) tc.rig.underglowLight.visible = showNightGlow;
-    }
-    for (const rig of this.aiRigs.values()) {
-      if (rig.headlightPool) rig.headlightPool.visible = showNightGlow;
-      if (rig.underglowLight) rig.underglowLight.visible = showNightGlow;
-    }
-    for (const rig of this.policeRigs.values()) {
-      if (rig.headlightPool) rig.headlightPool.visible = showNightGlow;
-    }
+    if (this.playerRig) this.applyRigLighting(this.playerRig, weather);
+    for (const tc of this.trafficCars) this.applyRigLighting(tc.rig, weather);
+    for (const rig of this.aiRigs.values()) this.applyRigLighting(rig, weather);
+    for (const rig of this.policeRigs.values()) this.applyRigLighting(rig, weather);
   }
 
   public syncSave(save: SaveDataV1, rebuildCar = false): void {
@@ -780,9 +866,7 @@ export class NightlineEngine {
       this.playerRig.dispose();
     }
     this.playerRig = buildVehicleMesh(this.activeSpec, this.activeCustom);
-    const showNightGlow = this.save.settings.weather !== 'day';
-    if (this.playerRig.headlightPool) this.playerRig.headlightPool.visible = showNightGlow;
-    if (this.playerRig.underglowLight) this.playerRig.underglowLight.visible = showNightGlow;
+    this.applyRigLighting(this.playerRig, this.save.settings.weather);
     this.playerRig.root.position.set(this.physics.x, this.physics.y, this.physics.z);
     this.playerRig.root.rotation.y = this.physics.heading;
     this.scene.add(this.playerRig.root);
@@ -796,6 +880,7 @@ export class NightlineEngine {
     const s = spec ?? this.activeSpec;
     const c = custom ?? this.activeCustom;
     this.garageRig = buildVehicleMesh(s, c, { hideBeams: true });
+    for (const hm of this.garageRig.headlightMats) hm.emissiveIntensity = 0.95;
     this.garageCarAnchor.add(this.garageRig.root);
   }
 
@@ -808,10 +893,11 @@ export class NightlineEngine {
       this.rainMesh.visible = false;
       this.scene.background = new THREE.Color(0x131a29);
       this.scene.fog = new THREE.FogExp2(0x131a29, 0.011);
+      if (this.nightEnvTex) this.scene.environment = this.nightEnvTex.texture;
       this.scene.environmentIntensity = 1.15;
       this.keyLight.intensity = 2.0;
       this.hemiLight.intensity = 0.95;
-      this.bloomPass && (this.bloomPass.strength = 0.22);
+      this.bloomPass && (this.bloomPass.strength = 0.2);
       this.rebuildGarageRig();
     } else {
       this.city.group.visible = true;
@@ -971,6 +1057,7 @@ export class NightlineEngine {
         custom.paintAccent = rv.accent;
         custom.neonColor = rv.color;
         const rig = buildVehicleMesh(vSpec, custom);
+        this.applyRigLighting(rig, this.save.settings.weather);
         rig.root.position.set(rx, 0, rz);
         rig.root.rotation.y = event.startHeading;
         this.scene.add(rig.root);
@@ -1682,6 +1769,7 @@ export class NightlineEngine {
           isPolice: true,
           policeArchetype: u.archetype,
         });
+        this.applyRigLighting(rig, this.save.settings.weather);
         this.scene.add(rig.root);
         this.policeRigs.set(u.id, rig);
       }
@@ -2066,6 +2154,9 @@ export class NightlineEngine {
     this.city?.dispose();
     this.garageFloorTex?.dispose();
     this.smokeTex?.dispose();
+    this.dayEnvTex?.dispose();
+    this.sunsetEnvTex?.dispose();
+    this.nightEnvTex?.dispose();
     this.composer?.dispose();
     this.renderer?.dispose();
   }

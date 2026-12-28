@@ -1204,4 +1204,325 @@ export function createBrandWordmarkTexture(manufacturer: string, modelName: stri
   return tex;
 }
 
+export function createDayFacadeTextures(concreteHex = '#cfd6de', glassHex = '#4f7fae', seed = 17): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const w = 512;
+  const h = 512;
+  const rand = createSeededRand(seed * 6151 + 887);
+
+  const cMap = document.createElement('canvas');
+  cMap.width = w;
+  cMap.height = h;
+  const ctx = cMap.getContext('2d')!;
+
+  const cRough = document.createElement('canvas');
+  cRough.width = w;
+  cRough.height = h;
+  const rctx = cRough.getContext('2d')!;
+
+  const cBump = document.createElement('canvas');
+  cBump.width = w;
+  cBump.height = h;
+  const bctx = cBump.getContext('2d')!;
+
+  // Sunlit architectural precast concrete / limestone base
+  ctx.fillStyle = concreteHex;
+  ctx.fillRect(0, 0, w, h);
+  rctx.fillStyle = '#cfcfcf';
+  rctx.fillRect(0, 0, w, h);
+  bctx.fillStyle = '#d4d4d4';
+  bctx.fillRect(0, 0, w, h);
+
+  // Subtle vertical weathering streaks & panel grain
+  for (let i = 0; i < 65; i++) {
+    const sx = rand() * w;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(0,0,0,0.035)' : 'rgba(255,255,255,0.05)';
+    ctx.fillRect(sx, 0, 2 + rand() * 8, h);
+  }
+  for (let i = 0; i < 5000; i++) {
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.04)';
+    ctx.fillRect(rand() * w, rand() * h, 2, 2);
+  }
+
+  const cols = 8;
+  const rows = 14;
+  const cw = w / cols;
+  const rh = h / rows;
+
+  for (let r = 0; r < rows; r++) {
+    const y = r * rh;
+    // Recessed concrete slab edge shadow line
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+    ctx.fillRect(0, y, w, 2);
+    bctx.fillStyle = '#909090';
+    bctx.fillRect(0, y, w, 2);
+
+    // Mechanical louvered equipment floor every 12th story
+    if (r === 6) {
+      ctx.fillStyle = '#7e8896';
+      ctx.fillRect(0, y + 2, w, rh - 4);
+      ctx.fillStyle = '#4f5866';
+      for (let ly = y + 6; ly < y + rh - 4; ly += 5) {
+        ctx.fillRect(0, ly, w, 2);
+      }
+      rctx.fillStyle = '#b0b0b0';
+      rctx.fillRect(0, y + 2, w, rh - 4);
+      continue;
+    }
+
+    for (let c = 0; c < cols; c++) {
+      const x = c * cw;
+      const wx = x + 4;
+      const wy = y + 6;
+      const ww = cw - 8;
+      const wh = rh - 10;
+
+      // Reflective sky-tinted architectural glazing with natural floor-to-floor variation
+      const g = ctx.createLinearGradient(wx, wy, wx, wy + wh);
+      const tone = rand();
+      if (tone > 0.65) {
+        g.addColorStop(0, '#7eb0db');
+        g.addColorStop(0.45, glassHex);
+        g.addColorStop(1, '#264463');
+      } else if (tone > 0.3) {
+        g.addColorStop(0, '#93c1e8');
+        g.addColorStop(0.55, '#467099');
+        g.addColorStop(1, '#1f364f');
+      } else {
+        g.addColorStop(0, '#5a83ad');
+        g.addColorStop(0.5, '#345578');
+        g.addColorStop(1, '#1a2d42');
+      }
+      ctx.fillStyle = g;
+      ctx.fillRect(wx, wy, ww, wh);
+
+      // Subtle sunlit interior Venetian blinds or bright diagonal sky reflection
+      if (rand() > 0.45) {
+        ctx.fillStyle = 'rgba(241, 245, 249, 0.24)';
+        ctx.fillRect(wx + 1, wy + 1, ww - 2, wh * (0.18 + rand() * 0.32));
+      }
+      // Subtle specular reflection slant across glass panes
+      if (rand() > 0.42) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.beginPath();
+        ctx.moveTo(wx, wy + wh);
+        ctx.lineTo(wx + ww * 0.55, wy);
+        ctx.lineTo(wx + ww * 0.8, wy);
+        ctx.lineTo(wx + ww * 0.25, wy + wh);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Glossy low-roughness glass vs matte concrete mullions
+      rctx.fillStyle = '#1f1f1f';
+      rctx.fillRect(wx, wy, ww, wh);
+      bctx.fillStyle = '#363636';
+      bctx.fillRect(wx, wy, ww, wh);
+
+      // Thin anodized aluminum window frame mullion
+      ctx.fillStyle = '#b4bdc7';
+      ctx.fillRect(wx + ww * 0.5 - 1, wy, 2, wh);
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(wx, wy, ww, wh);
+    }
+  }
+
+  // Prominent vertical architectural pilasters for crisp daylight relief
+  for (let c = 0; c <= cols; c += 2) {
+    const px = c * cw - 2;
+    ctx.fillStyle = concreteHex;
+    ctx.fillRect(px, 0, 5, h);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
+    ctx.fillRect(px + 5, 0, 2, h);
+    bctx.fillStyle = '#f8f8f8';
+    bctx.fillRect(px, 0, 5, h);
+  }
+
+  const map = new THREE.CanvasTexture(cMap);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  const roughnessMap = new THREE.CanvasTexture(cRough);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  const bumpMap = new THREE.CanvasTexture(cBump);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  return { map, roughnessMap, bumpMap };
+}
+
+export function createDayStorefrontTexture(accentHex = '#0f766e', seed = 11): THREE.CanvasTexture {
+  const w = 512;
+  const h = 128;
+  const rand = createSeededRand(seed * 2719 + 41);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  // Warm sunlit sandstone/travertine ground-floor colonnade
+  ctx.fillStyle = '#c8c3b8';
+  ctx.fillRect(0, 0, w, h);
+
+  const shops = 4;
+  const sw = w / shops;
+  const awningPalette = ['#1e3a5f', '#7c2d12', '#14532d', '#334155', accentHex];
+  for (let i = 0; i < shops; i++) {
+    const sx = i * sw + 8;
+    const width = sw - 16;
+
+    // Signage fascia board
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(sx, 12, width, 20);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(sx + 18, 19, width * (0.4 + rand() * 0.25), 6);
+
+    // Striped canvas retail awning
+    const ac = awningPalette[(i + seed) % awningPalette.length];
+    for (let ax = 0; ax < width; ax += 12) {
+      ctx.fillStyle = (ax / 12) % 2 === 0 ? ac : '#f1f5f9';
+      ctx.fillRect(sx + ax, 32, Math.min(12, width - ax), 14);
+    }
+
+    // Dark recessed interior depth + sky-reflecting plate-glass shop window
+    const wg = ctx.createLinearGradient(0, 46, 0, 120);
+    wg.addColorStop(0, '#507294');
+    wg.addColorStop(0.35, '#2b3e52');
+    wg.addColorStop(1, '#1a2029');
+    ctx.fillStyle = wg;
+    ctx.fillRect(sx, 46, width, 74);
+
+    // Subtle sunlit diagonal reflection sheen on glass
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.beginPath();
+    ctx.moveTo(sx + 8, 120);
+    ctx.lineTo(sx + 38, 46);
+    ctx.lineTo(sx + 56, 46);
+    ctx.lineTo(sx + 26, 120);
+    ctx.closePath();
+    ctx.fill();
+
+    // Brushed aluminum mullions & glass door
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(sx + width * 0.34, 46, 3, 74);
+    ctx.fillRect(sx + width * 0.66, 46, 3, 74);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(sx, 118, width, 4);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createLeafClusterTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const rand = createSeededRand(5519);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  // Draw 48 overlapping natural botanical leaves radiating from twig center
+  const cx = size / 2;
+  const cy = size / 2;
+  const leafColors = ['#2d5a2e', '#387035', '#46823b', '#569445', '#274d28', '#63a14c'];
+  for (let i = 0; i < 48; i++) {
+    const a = rand() * Math.PI * 2;
+    const dist = Math.pow(rand(), 0.65) * 92;
+    const lx = cx + Math.cos(a) * dist;
+    const ly = cy + Math.sin(a) * dist;
+    const lw = 18 + rand() * 18;
+    const lh = 9 + rand() * 9;
+
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(a + (rand() - 0.5) * 1.1);
+    ctx.fillStyle = leafColors[i % leafColors.length];
+    ctx.beginPath();
+    ctx.ellipse(0, 0, lw, lh, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Subtle sunlit leaf midrib vein
+    ctx.strokeStyle = 'rgba(195, 224, 150, 0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-lw * 0.75, 0);
+    ctx.lineTo(lw * 0.75, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createBarkTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const rand = createSeededRand(8123);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#5a4636';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 180; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(32, 22, 16, 0.5)' : 'rgba(115, 92, 74, 0.35)';
+    ctx.fillRect(x, y, 2 + rand() * 4, 24 + rand() * 42);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createCarPanelBumpTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const rand = createSeededRand(3341);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+
+  // Extremely subtle metallic flake micro-relief
+  for (let i = 0; i < 6500; i++) {
+    const v = 124 + Math.floor(rand() * 8);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(rand() * size, rand() * size, 1, 1);
+  }
+
+  // Delicate automotive panel shutlines (never harsh black stripes)
+  ctx.strokeStyle = '#626262';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(0, size * 0.34);
+  ctx.lineTo(size, size * 0.34);
+  ctx.moveTo(0, size * 0.66);
+  ctx.lineTo(size, size * 0.66);
+  ctx.moveTo(size * 0.25, size * 0.34);
+  ctx.lineTo(size * 0.25, size * 0.66);
+  ctx.moveTo(size * 0.75, size * 0.34);
+  ctx.lineTo(size * 0.75, size * 0.66);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+
 

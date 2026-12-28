@@ -4,6 +4,7 @@ import {
   createBrandLogoTexture,
   createBrandWordmarkTexture,
   createCarbonFiberTexture,
+  createCarPanelBumpTexture,
   createContactShadowTexture,
   createGrilleMeshTexture,
   createHeadlightPoolTexture,
@@ -19,6 +20,7 @@ export interface VehicleRig {
   wheels: THREE.Object3D[];
   frontWheelPivots: THREE.Object3D[];
   brakeLightMats: THREE.MeshStandardMaterial[];
+  headlightMats: THREE.MeshStandardMaterial[];
   underglowLight: THREE.Mesh | null;
   headlightPool: THREE.Mesh | null;
   flameMeshes: THREE.Mesh[];
@@ -36,6 +38,7 @@ let cachedHeadlightPoolTex: THREE.CanvasTexture | null = null;
 let cachedCarbon: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } | null = null;
 let cachedGrilleTex: THREE.CanvasTexture | null = null;
 let cachedTireTex: THREE.CanvasTexture | null = null;
+let cachedPanelBumpTex: THREE.CanvasTexture | null = null;
 
 const cachedBrandLogos = new Map<string, THREE.CanvasTexture>();
 function getBrandLogoTex(manufacturer: string, accentHex: string): THREE.CanvasTexture {
@@ -82,6 +85,10 @@ function getTireTex(): THREE.CanvasTexture {
   if (!cachedTireTex) cachedTireTex = createTireTreadTexture();
   return cachedTireTex;
 }
+function getPanelBumpTex(): THREE.CanvasTexture {
+  if (!cachedPanelBumpTex) cachedPanelBumpTex = createCarPanelBumpTexture();
+  return cachedPanelBumpTex;
+}
 
 function makePaintMaterial(
   colorHex: string,
@@ -96,13 +103,15 @@ function makePaintMaterial(
   const mat = new THREE.MeshPhysicalMaterial({
     color: tex ? 0xffffff : new THREE.Color(colorHex),
     map: tex,
-    metalness: finish === 'matte' ? 0.14 : isMetallic ? 0.82 : 0.42,
-    roughness: finish === 'matte' ? 0.58 : finish === 'pearlescent' ? 0.14 : 0.2,
+    bumpMap: getPanelBumpTex(),
+    bumpScale: 0.0025,
+    metalness: finish === 'matte' ? 0.14 : isMetallic ? 0.78 : 0.36,
+    roughness: finish === 'matte' ? 0.58 : finish === 'pearlescent' ? 0.14 : 0.18,
     clearcoat: finish === 'matte' ? 0.08 : 1.0,
-    clearcoatRoughness: finish === 'matte' ? 0.65 : 0.04,
+    clearcoatRoughness: finish === 'matte' ? 0.65 : 0.035,
     iridescence: finish === 'pearlescent' ? 0.9 : 0.0,
     iridescenceIOR: 1.35,
-    envMapIntensity: 1.35,
+    envMapIntensity: 1.45,
   });
   return { mat, tex };
 }
@@ -409,6 +418,7 @@ function buildMotorcycle(spec: VehicleSpec, customization: VehicleCustomization)
     wheels: [frontW.spin, rearW.spin],
     frontWheelPivots: [frontW.pivot],
     brakeLightMats: [tailMat],
+    headlightMats: [headMat],
     underglowLight,
     headlightPool: null,
     flameMeshes,
@@ -482,11 +492,14 @@ export function buildVehicleMesh(
     envMapIntensity: 1.5,
   });
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0b1628,
-    roughness: 0.04,
-    metalness: 0.88,
+    color: 0x0c1b2e,
+    roughness: 0.035,
+    metalness: 0.56,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
+    clearcoatRoughness: 0.02,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
     envMapIntensity: 1.75,
   });
   const drlWhiteMat = new THREE.MeshStandardMaterial({
@@ -770,10 +783,50 @@ export function buildVehicleMesh(
     return geo;
   };
 
+  // Dark sculpted cockpit interior visible through semi-translucent tinted safety glass
+  const interiorMat = new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.9, metalness: 0.06 });
+  const seatLeatherMat = new THREE.MeshStandardMaterial({ color: 0x1c212b, roughness: 0.72, metalness: 0.1 });
+  const interiorGroup = new THREE.Group();
+  interiorGroup.position.set(0, cabinBaseY, g.cabinOffset);
+  const floorPan = new THREE.Mesh(new THREE.BoxGeometry(cabinW * 0.78, 0.08, cHalf * 1.45), interiorMat);
+  floorPan.position.set(0, 0.03, 0.04);
+  interiorGroup.add(floorPan);
+  const dashSlab = new THREE.Mesh(new THREE.BoxGeometry(cabinW * 0.76, 0.24, 0.38), interiorMat);
+  dashSlab.position.set(0, 0.15, -cHalf * 0.42);
+  interiorGroup.add(dashSlab);
+  const consoleRidge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, cHalf * 1.05), interiorMat);
+  consoleRidge.position.set(0, 0.12, 0.02);
+  interiorGroup.add(consoleRidge);
+  const steeringWheel = new THREE.Mesh(
+    new THREE.TorusGeometry(0.135, 0.02, 8, 18),
+    new THREE.MeshStandardMaterial({ color: 0x262c38, roughness: 0.52, metalness: 0.25 }),
+  );
+  steeringWheel.position.set(-cabinW * 0.21, 0.26, -cHalf * 0.2);
+  steeringWheel.rotation.x = 0.28;
+  interiorGroup.add(steeringWheel);
+  const rearviewTab = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.048, 0.03), darkTrimMat);
+  rearviewTab.position.set(0, roofH * 0.78, -cHalf * 0.34);
+  interiorGroup.add(rearviewTab);
+  for (const sx of [-cabinW * 0.2, cabinW * 0.2]) {
+    const backrest = new THREE.Mesh(new THREE.BoxGeometry(0.32, roofH * 0.62, 0.11), seatLeatherMat);
+    backrest.position.set(sx, roofH * 0.34, 0.26);
+    backrest.rotation.x = -0.2;
+    interiorGroup.add(backrest);
+    const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.09), seatLeatherMat);
+    headrest.position.set(sx, roofH * 0.68, 0.33);
+    interiorGroup.add(headrest);
+    const shoulder = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.1, 0.12), interiorMat);
+    shoulder.position.set(sx, roofH * 0.5, 0.29);
+    shoulder.rotation.x = -0.2;
+    interiorGroup.add(shoulder);
+  }
+  bodyGroup.add(interiorGroup);
+
   const cabinGeo = buildSmoothCabinGlass();
   const cabinMesh = new THREE.Mesh(cabinGeo, glassMat);
   cabinMesh.position.set(0, cabinBaseY, g.cabinOffset);
   cabinMesh.castShadow = true;
+  cabinMesh.renderOrder = 2;
   bodyGroup.add(cabinMesh);
 
   // Sculpted body-colored curved roof cap skin matching tumblehome width
@@ -868,28 +921,26 @@ export function buildVehicleMesh(
     bodyGroup.add(wiper);
   }
 
-  // 3. Low-Profile Carbon Fiber Front Aero Splitter + Side Skirts (seated flush against lower nose chin!)
-  const splitterDepth = 0.18 + customization.frontBumper * 0.06;
-  const splitter = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.8, 0.045, splitterDepth), carbonMat);
-  splitter.position.set(0, sillY + 0.105, -halfL + 0.24 - splitterDepth * 0.2);
+  // 3. Low-Profile Carbon Fiber Front Aero Splitter + Side Skirts (tucked cleanly into curved nose!)
+  const splitterDepth = 0.14 + customization.frontBumper * 0.05;
+  const splitter = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.7, 0.036, splitterDepth), carbonMat);
+  splitter.position.set(0, sillY + 0.105, -halfL + 0.34 - splitterDepth * 0.15);
   bodyGroup.add(splitter);
 
   for (const side of [-1, 1]) {
-    // Subtle corner splitter winglets integrated directly against lower bumper edge
-    const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.065, 0.14), carbonMat);
-    endplate.position.set(side * (bodyW * 0.4), sillY + 0.12, -halfL + 0.25);
+    const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.052, 0.12), carbonMat);
+    endplate.position.set(side * (bodyW * 0.35), sillY + 0.115, -halfL + 0.34);
     bodyGroup.add(endplate);
 
-    // Sculpted carbon side skirts
     const skirtLen = g.wheelbase - archR * 1.9;
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.095 + customization.sideSkirts * 0.022, 0.052, skirtLen), carbonMat);
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.088 + customization.sideSkirts * 0.02, 0.048, skirtLen), carbonMat);
     skirt.position.set(side * (bodyW * 0.478), sillY + 0.048, 0);
     bodyGroup.add(skirt);
   }
 
   // 4. Hyper-Detailed Front Fascia (tucked flush into nose curvature!)
-  const grilleRecess = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.46, 0.2, 0.1), grilleMat);
-  grilleRecess.position.set(0, sillY + lowerH * 0.32, -halfL + 0.05);
+  const grilleRecess = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.42, 0.17, 0.08), grilleMat);
+  grilleRecess.position.set(0, sillY + lowerH * 0.31, -halfL + 0.12);
   bodyGroup.add(grilleRecess);
 
   for (const side of [-1, 1]) {
@@ -1012,13 +1063,16 @@ export function buildVehicleMesh(
     wordStrip.position.set(0, sillY + lowerH * 0.56, halfL + 0.075);
     bodyGroup.add(wordStrip);
 
-    // Lit license plate mounted cleanly in rear alcove
+    // Lit license plate mounted cleanly in dark rear bezel alcove
+    const plateBezel = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.175, 0.024), darkTrimMat);
+    plateBezel.position.set(0, sillY + lowerH * 0.42, halfL + 0.08);
+    bodyGroup.add(plateBezel);
     plateTex = createLicensePlateTexture(customization.licensePlate);
     const plate = new THREE.Mesh(
       new THREE.PlaneGeometry(0.56, 0.14),
       new THREE.MeshBasicMaterial({ map: plateTex }),
     );
-    plate.position.set(0, sillY + lowerH * 0.42, halfL + 0.092);
+    plate.position.set(0, sillY + lowerH * 0.42, halfL + 0.094);
     bodyGroup.add(plate);
   }
 
@@ -1157,6 +1211,7 @@ export function buildVehicleMesh(
     wheels,
     frontWheelPivots,
     brakeLightMats: [tailLightMat],
+    headlightMats: [drlWhiteMat, projectorMat],
     underglowLight,
     headlightPool,
     flameMeshes,

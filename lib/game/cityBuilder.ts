@@ -7,9 +7,14 @@ import {
 } from '@/lib/data/districts';
 import {
   createAsphaltTextures,
+  createBarkTexture,
   createBillboardTexture,
   createBuildingFacadeTextures,
+  createContactShadowTexture,
+  createDayFacadeTextures,
+  createDayStorefrontTexture,
   createLampHaloTexture,
+  createLeafClusterTexture,
   createLightShaftTexture,
   createSidewalkTexture,
   createStorefrontTexture,
@@ -321,13 +326,16 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
 
   // 3. Raised Concrete Sidewalks per City Block + Architectural Setback Skyscrapers
   const sidewalkTex = createSidewalkTexture();
+  sidewalkTex.wrapS = THREE.RepeatWrapping;
+  sidewalkTex.wrapT = THREE.RepeatWrapping;
+  sidewalkTex.repeat.set(8, 8);
   disposables.push(sidewalkTex);
   const sidewalkMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: sidewalkTex,
-    roughness: 0.72,
-    metalness: 0.14,
-    envMapIntensity: 0.45,
+    roughness: 0.9,
+    metalness: 0.06,
+    envMapIntensity: 0.25,
   });
 
   const facadeSets = {
@@ -336,11 +344,29 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     coast: createBuildingFacadeTextures('#0f1a28', '#7dd3fc', 37),
     harbor: createBuildingFacadeTextures('#181a20', '#f59e0b', 53),
   };
+  const dayFacadeSets = {
+    downtown: createDayFacadeTextures('#d5dce4', '#4a7eb0', 11),
+    neon: createDayFacadeTextures('#ced4de', '#5b72a8', 23),
+    coast: createDayFacadeTextures('#e6e1d6', '#3d91b5', 37),
+    harbor: createDayFacadeTextures('#c7bfb3', '#52687c', 53),
+  };
   const storefrontTex = createStorefrontTexture('#f59e0b', 91);
   const storefrontCyan = createStorefrontTexture('#38bdf8', 42);
-  disposables.push(storefrontTex.map, storefrontTex.emissiveMap, storefrontCyan.map, storefrontCyan.emissiveMap);
+  const dayStorefrontWarm = createDayStorefrontTexture('#9a3412', 17);
+  const dayStorefrontCool = createDayStorefrontTexture('#0f766e', 29);
+  disposables.push(
+    storefrontTex.map,
+    storefrontTex.emissiveMap,
+    storefrontCyan.map,
+    storefrontCyan.emissiveMap,
+    dayStorefrontWarm,
+    dayStorefrontCool,
+  );
   for (const s of Object.values(facadeSets)) {
     disposables.push(s.map, s.emissiveMap, s.roughnessMap, s.bumpMap);
+  }
+  for (const s of Object.values(dayFacadeSets)) {
+    disposables.push(s.map, s.roughnessMap, s.bumpMap);
   }
 
   const makeTowerMat = (set: (typeof facadeSets)['downtown'], emiInt: number) =>
@@ -730,7 +756,8 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   addInstBatch(boxGeo, roofHvacMat, hvacUnits);
   addInstBatch(new THREE.CylinderGeometry(0.5, 0.5, 1, 10), roofHvacMat, waterTanks);
 
-  // Subtle architectural crown rims & vertical signage fins (hollow ring for circular/octagonal towers!)
+  // Subtle architectural crown rims & vertical signage fins (tracked so sunny daylight hides artificial neon bars)
+  const nightOnlyMeshes: THREE.Object3D[] = [];
   const tmpColor = new THREE.Color();
   const buildNeonInst = (
     list: { x: number; y: number; z: number; sx: number; sy: number; sz: number; color: string }[],
@@ -752,6 +779,7 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     im.computeBoundingSphere();
     group.add(im);
+    nightOnlyMeshes.push(im);
   };
 
   buildNeonInst(storefrontBands.map((s) => ({ ...s, sy: 0.28 })), 0.82);
@@ -776,6 +804,7 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     if (ringIm.instanceColor) ringIm.instanceColor.needsUpdate = true;
     ringIm.computeBoundingSphere();
     group.add(ringIm);
+    nightOnlyMeshes.push(ringIm);
   }
 
   // Rooftop radio spires + blinking red aviation beacons
@@ -963,6 +992,66 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   shelterAds.instanceMatrix.needsUpdate = true;
   group.add(shelterRoofs, shelterBacks, shelterAds);
 
+  // Street benches, cylindrical litter bins, and red cast-iron fire hydrants near corners
+  const benchGeo = new THREE.BoxGeometry(1.9, 0.14, 0.56);
+  const benchLegGeo = new THREE.BoxGeometry(0.14, 0.45, 0.52);
+  const benchMat = new THREE.MeshStandardMaterial({ color: 0x4b3b2c, roughness: 0.76, metalness: 0.08 });
+  const binGeo = new THREE.CylinderGeometry(0.28, 0.24, 0.92, 10);
+  const binMat = new THREE.MeshStandardMaterial({ color: 0x2b3440, roughness: 0.45, metalness: 0.78 });
+  const hydrantGeo = new THREE.CylinderGeometry(0.16, 0.2, 0.85, 8);
+  const hydrantCapGeo = new THREE.SphereGeometry(0.18, 8, 6);
+  const hydrantMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.38, metalness: 0.25 });
+  disposables.push(benchGeo, benchLegGeo, benchMat, binGeo, binMat, hydrantGeo, hydrantCapGeo, hydrantMat);
+
+  const benches = new THREE.InstancedMesh(benchGeo, benchMat, shelterCoords.length);
+  const benchBacks = new THREE.InstancedMesh(new THREE.BoxGeometry(1.9, 0.44, 0.08), benchMat, shelterCoords.length);
+  const bins = new THREE.InstancedMesh(binGeo, binMat, shelterCoords.length);
+  for (let i = 0; i < shelterCoords.length; i++) {
+    const sh = shelterCoords[i];
+    const sideOff = sh.rotY > 0 ? 1 : -1;
+    dummy.rotation.set(0, sh.rotY, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.position.set(sh.x + sideOff * 0.2, 0.68, sh.z + 4.0);
+    dummy.updateMatrix();
+    benches.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(sh.x - sideOff * 0.05, 0.96, sh.z + 4.0);
+    dummy.updateMatrix();
+    benchBacks.setMatrixAt(i, dummy.matrix);
+    dummy.rotation.set(0, 0, 0);
+    dummy.position.set(sh.x + sideOff * 0.15, 0.72, sh.z - 4.0);
+    dummy.updateMatrix();
+    bins.setMatrixAt(i, dummy.matrix);
+  }
+  for (const im of [benches, benchBacks, bins]) {
+    im.instanceMatrix.needsUpdate = true;
+    group.add(im);
+  }
+
+  const hydrantCoords: [number, number][] = [];
+  for (const ix of ROAD_GRID_LINES) {
+    for (const iz of ROAD_GRID_LINES) {
+      if (Math.abs(ix) === 480 || Math.abs(iz) === 480) continue;
+      hydrantCoords.push([ix + ROAD_WIDTH * 0.5 + 2.1, iz + ROAD_WIDTH * 0.5 + 5.6]);
+      hydrantCoords.push([ix - ROAD_WIDTH * 0.5 - 2.1, iz - ROAD_WIDTH * 0.5 - 5.6]);
+    }
+  }
+  const hydrants = new THREE.InstancedMesh(hydrantGeo, hydrantMat, hydrantCoords.length);
+  const hydrantCaps = new THREE.InstancedMesh(hydrantCapGeo, hydrantMat, hydrantCoords.length);
+  for (let i = 0; i < hydrantCoords.length; i++) {
+    const [hx, hz] = hydrantCoords[i];
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.position.set(hx, 0.68, hz);
+    dummy.updateMatrix();
+    hydrants.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(hx, 1.12, hz);
+    dummy.updateMatrix();
+    hydrantCaps.setMatrixAt(i, dummy.matrix);
+  }
+  hydrants.instanceMatrix.needsUpdate = true;
+  hydrantCaps.instanceMatrix.needsUpdate = true;
+  group.add(hydrants, hydrantCaps);
+
   // 5. Crisp High-Resolution Highway Gantries & LED Billboards (zero clipped letters)
   const billboardDefs = [
     { x: 0, y: 15, z: -140, rotY: 0, w: 32, h: 10.6, t: 'VESPER CITY', s: 'NIGHTLINE UNDERGROUND', c: '#22d3ee' },
@@ -1029,11 +1118,31 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   if (containers.instanceColor) containers.instanceColor.needsUpdate = true;
   group.add(containers);
 
-  // Lush multi-cluster urban boulevard trees along main avenues & Meridian Coast (NO bare cones!)
-  const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 6.2, 7);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b2c22, roughness: 0.92 });
-  const canopyGeo = new THREE.DodecahedronGeometry(2.15, 1);
-  const canopyMat = new THREE.MeshStandardMaterial({ color: 0x1a4d34, roughness: 0.88 });
+  // Organic branching boulevard trees with furrowed bark, alpha-cutout botanical leaf cluster cards & soil pits
+  const barkTex = createBarkTexture();
+  const leafTex = createLeafClusterTexture();
+  disposables.push(barkTex, leafTex);
+  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.3, 5.4, 8);
+  const branchGeo = new THREE.CylinderGeometry(0.06, 0.14, 2.5, 6);
+  const trunkMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: barkTex,
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+  const leafCardGeo = new THREE.PlaneGeometry(4.6, 4.1);
+  const canopyMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: leafTex,
+    alphaTest: 0.4,
+    side: THREE.DoubleSide,
+    roughness: 0.85,
+    metalness: 0.0,
+  });
+  const soilPitGeo = new THREE.BoxGeometry(2.4, 0.08, 2.4);
+  const soilPitMat = new THREE.MeshStandardMaterial({ color: 0x3b2f24, roughness: 0.96, metalness: 0.0 });
+  disposables.push(trunkGeo, branchGeo, trunkMat, leafCardGeo, canopyMat, soilPitGeo, soilPitMat);
+
   const treeCoords: [number, number][] = [];
   for (let z = -620; z <= 620; z += 56) {
     if (ROAD_GRID_LINES.some((cross) => Math.abs(z - cross) < 25)) continue;
@@ -1045,38 +1154,60 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       }
     }
   }
+  const cardsPerTree = 14;
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCoords.length);
-  const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCoords.length * 3);
-  const foliageShades = [0x143f2b, 0x1b4d35, 0x225a3c];
+  const branches = new THREE.InstancedMesh(branchGeo, trunkMat, treeCoords.length * 3);
+  const soilPits = new THREE.InstancedMesh(soilPitGeo, soilPitMat, treeCoords.length);
+  const canopies = new THREE.InstancedMesh(leafCardGeo, canopyMat, treeCoords.length * cardsPerTree);
+  const foliageShades = [0x8cc278, 0x76b065, 0x9cd184, 0x629957];
   for (let i = 0; i < treeCoords.length; i++) {
     const [tx, tz] = treeCoords[i];
-    const scale = 0.82 + rand() * 0.36;
-    dummy.position.set(tx, 3.1 * scale, tz);
+    const scale = 0.88 + rand() * 0.4;
+    dummy.position.set(tx, 0.25, tz);
+    dummy.scale.set(1, 1, 1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    soilPits.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(tx, 2.7 * scale, tz);
     dummy.scale.set(scale, scale, scale);
-    dummy.rotation.set(0, rand() * Math.PI, 0);
+    dummy.rotation.set((rand() - 0.5) * 0.06, rand() * Math.PI * 2, (rand() - 0.5) * 0.06);
     dummy.updateMatrix();
     trunks.setMatrixAt(i, dummy.matrix);
 
-    const offsets: [number, number, number, number][] = [
-      [0, 7.0, 0, 1.0],
-      [-1.05, 6.2, 0.75, 0.72],
-      [1.05, 6.3, -0.65, 0.76],
-    ];
-    for (let c = 0; c < 3; c++) {
-      const [ox, oy, oz, cs] = offsets[c];
-      dummy.position.set(tx + ox * scale, oy * scale, tz + oz * scale);
-      dummy.scale.set(scale * cs * 1.15, scale * cs * 0.82, scale * cs);
-      dummy.rotation.set(rand() * 0.4, rand() * Math.PI, rand() * 0.4);
+    for (let b = 0; b < 3; b++) {
+      const ba = (b / 3) * Math.PI * 2 + rand() * 0.5;
+      dummy.position.set(tx + Math.cos(ba) * 0.72 * scale, 5.2 * scale, tz + Math.sin(ba) * 0.72 * scale);
+      dummy.rotation.set(Math.sin(ba) * 0.58, 0, -Math.cos(ba) * 0.58);
+      dummy.scale.set(scale, scale, scale);
       dummy.updateMatrix();
-      canopies.setMatrixAt(i * 3 + c, dummy.matrix);
+      branches.setMatrixAt(i * 3 + b, dummy.matrix);
+    }
+
+    for (let c = 0; c < cardsPerTree; c++) {
+      const ang = (c / cardsPerTree) * Math.PI * 2 + rand() * 0.5;
+      const isCrown = c < 3;
+      const rad = isCrown ? 0.45 * rand() : 1.3 + rand() * 1.15;
+      const cy = isCrown ? 7.8 + rand() * 0.8 : 5.4 + rand() * 2.1;
+      dummy.position.set(tx + Math.cos(ang) * rad * scale, cy * scale, tz + Math.sin(ang) * rad * scale);
+      const cs = scale * (0.86 + rand() * 0.36);
+      dummy.scale.set(cs, cs, cs);
+      dummy.rotation.set(
+        isCrown ? Math.PI * 0.38 + (rand() - 0.5) * 0.35 : (rand() - 0.5) * 0.95,
+        rand() * Math.PI * 2,
+        (rand() - 0.5) * 0.75,
+      );
+      dummy.updateMatrix();
+      canopies.setMatrixAt(i * cardsPerTree + c, dummy.matrix);
       tmpColor.setHex(foliageShades[(i + c) % foliageShades.length]);
-      canopies.setColorAt(i * 3 + c, tmpColor);
+      canopies.setColorAt(i * cardsPerTree + c, tmpColor);
     }
   }
-  trunks.instanceMatrix.needsUpdate = true;
-  canopies.instanceMatrix.needsUpdate = true;
-  if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
-  group.add(trunks, canopies);
+  for (const im of [soilPits, trunks, branches, canopies]) {
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    group.add(im);
+  }
 
   // 7. Airport Runway Edge & Centerline Lights
   const rLightGeo = new THREE.SphereGeometry(0.4, 8, 8);
@@ -1350,28 +1481,56 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     }
   }
   const pedCount = peds.length;
-  const pedHeadGeo = new THREE.SphereGeometry(0.145, 8, 8);
-  const pedTorsoGeo = new THREE.BoxGeometry(0.38, 0.56, 0.22);
-  const pedLegGeo = new THREE.BoxGeometry(0.13, 0.72, 0.14);
-  const pedArmGeo = new THREE.BoxGeometry(0.11, 0.5, 0.11);
+  const pedShadowTex = createContactShadowTexture();
+  const pedHeadGeo = new THREE.SphereGeometry(0.135, 10, 10);
+  const pedHairGeo = new THREE.SphereGeometry(0.145, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  const pedTorsoGeo = new THREE.CapsuleGeometry(0.155, 0.34, 4, 8);
+  const pedLegGeo = new THREE.CapsuleGeometry(0.068, 0.54, 4, 8);
+  const pedArmGeo = new THREE.CapsuleGeometry(0.052, 0.38, 4, 8);
+  const pedShadowGeo = new THREE.PlaneGeometry(0.95, 0.95);
   const pedSkinMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72 });
-  const pedShirtMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
+  const pedHairMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
+  const pedShirtMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
   const pedPantsMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
-  disposables.push(pedHeadGeo, pedTorsoGeo, pedLegGeo, pedArmGeo, pedSkinMat, pedShirtMat, pedPantsMat);
+  const pedShadowMat = new THREE.MeshBasicMaterial({
+    map: pedShadowTex,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+  });
+  disposables.push(
+    pedShadowTex,
+    pedHeadGeo,
+    pedHairGeo,
+    pedTorsoGeo,
+    pedLegGeo,
+    pedArmGeo,
+    pedShadowGeo,
+    pedSkinMat,
+    pedHairMat,
+    pedShirtMat,
+    pedPantsMat,
+    pedShadowMat,
+  );
 
   const pedHeads = new THREE.InstancedMesh(pedHeadGeo, pedSkinMat, pedCount);
+  const pedHair = new THREE.InstancedMesh(pedHairGeo, pedHairMat, pedCount);
   const pedTorsos = new THREE.InstancedMesh(pedTorsoGeo, pedShirtMat, pedCount);
   const pedLegsL = new THREE.InstancedMesh(pedLegGeo, pedPantsMat, pedCount);
   const pedLegsR = new THREE.InstancedMesh(pedLegGeo, pedPantsMat, pedCount);
   const pedArmsL = new THREE.InstancedMesh(pedArmGeo, pedShirtMat, pedCount);
   const pedArmsR = new THREE.InstancedMesh(pedArmGeo, pedShirtMat, pedCount);
+  const pedShadows = new THREE.InstancedMesh(pedShadowGeo, pedShadowMat, pedCount);
 
   const skinPalette = [0xf2c9a5, 0xe0ac82, 0xc68652, 0x8d5524, 0xf6d5b8, 0xa86b3c];
-  const shirtPalette = [0xef4444, 0x0ea5e9, 0xf8fafc, 0x10b981, 0xf59e0b, 0x6366f1, 0xec4899, 0x1e293b, 0xe2e8f0];
-  const pantsPalette = [0x1e293b, 0x334155, 0x3b4d63, 0x475569, 0x262626, 0x64748b];
+  const hairPalette = [0x1c1917, 0x3b2a1e, 0x6b4f35, 0x926b3f, 0x262626, 0x52525b];
+  const shirtPalette = [0xb91c1c, 0x0369a1, 0xf1f5f9, 0x047857, 0xd97706, 0x4338ca, 0x334155, 0x1e293b, 0xcbd5e1];
+  const pantsPalette = [0x1e293b, 0x334155, 0x3b4d63, 0x475569, 0x262626, 0x5c5346];
   for (let i = 0; i < pedCount; i++) {
     tmpColor.setHex(skinPalette[i % skinPalette.length]);
     pedHeads.setColorAt(i, tmpColor);
+    tmpColor.setHex(hairPalette[(i * 7) % hairPalette.length]);
+    pedHair.setColorAt(i, tmpColor);
     tmpColor.setHex(shirtPalette[(i * 3) % shirtPalette.length]);
     pedTorsos.setColorAt(i, tmpColor);
     pedArmsL.setColorAt(i, tmpColor);
@@ -1380,7 +1539,7 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     pedLegsL.setColorAt(i, tmpColor);
     pedLegsR.setColorAt(i, tmpColor);
   }
-  for (const im of [pedHeads, pedTorsos, pedLegsL, pedLegsR, pedArmsL, pedArmsR]) {
+  for (const im of [pedHeads, pedHair, pedTorsos, pedLegsL, pedLegsR, pedArmsL, pedArmsR, pedShadows]) {
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     im.frustumCulled = false;
     group.add(im);
@@ -1402,107 +1561,153 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
         }
       }
       const stride = Math.sin(elapsed * 5.2 + p.phase) * 0.42;
-      const bob = Math.abs(Math.sin(elapsed * 5.2 + p.phase)) * 0.04;
+      const bob = Math.abs(Math.sin(elapsed * 5.2 + p.phase)) * 0.035;
       const yaw = p.axis === 'z' ? (p.dir === 1 ? 0 : Math.PI) : p.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
       const rx = Math.cos(yaw);
       const rz = -Math.sin(yaw);
 
-      // Base sidewalk Y is ~0.26
       const baseY = 0.26;
       pedDummy.scale.set(1, 1, 1);
+
+      pedDummy.position.set(p.x, baseY + 0.015, p.z);
+      pedDummy.rotation.set(-Math.PI / 2, 0, 0);
+      pedDummy.updateMatrix();
+      pedShadows.setMatrixAt(i, pedDummy.matrix);
 
       pedDummy.position.set(p.x, baseY + 1.56 + bob, p.z);
       pedDummy.rotation.set(0, yaw, 0);
       pedDummy.updateMatrix();
       pedHeads.setMatrixAt(i, pedDummy.matrix);
 
+      pedDummy.position.set(p.x, baseY + 1.59 + bob, p.z);
+      pedDummy.updateMatrix();
+      pedHair.setMatrixAt(i, pedDummy.matrix);
+
       pedDummy.position.set(p.x, baseY + 1.12 + bob, p.z);
+      pedDummy.scale.set(1.22, 1.0, 0.85);
       pedDummy.updateMatrix();
       pedTorsos.setMatrixAt(i, pedDummy.matrix);
+      pedDummy.scale.set(1, 1, 1);
 
-      pedDummy.position.set(p.x - rx * 0.1, baseY + 0.42, p.z - rz * 0.1);
+      pedDummy.position.set(p.x - rx * 0.095, baseY + 0.43, p.z - rz * 0.095);
       pedDummy.rotation.set(stride, yaw, 0);
       pedDummy.updateMatrix();
       pedLegsL.setMatrixAt(i, pedDummy.matrix);
 
-      pedDummy.position.set(p.x + rx * 0.1, baseY + 0.42, p.z + rz * 0.1);
+      pedDummy.position.set(p.x + rx * 0.095, baseY + 0.43, p.z + rz * 0.095);
       pedDummy.rotation.set(-stride, yaw, 0);
       pedDummy.updateMatrix();
       pedLegsR.setMatrixAt(i, pedDummy.matrix);
 
-      pedDummy.position.set(p.x - rx * 0.26, baseY + 1.1 + bob, p.z - rz * 0.26);
-      pedDummy.rotation.set(-stride * 0.8, yaw, 0);
+      pedDummy.position.set(p.x - rx * 0.245, baseY + 1.09 + bob, p.z - rz * 0.245);
+      pedDummy.rotation.set(-stride * 0.78, yaw, 0);
       pedDummy.updateMatrix();
       pedArmsL.setMatrixAt(i, pedDummy.matrix);
 
-      pedDummy.position.set(p.x + rx * 0.26, baseY + 1.1 + bob, p.z + rz * 0.26);
-      pedDummy.rotation.set(stride * 0.8, yaw, 0);
+      pedDummy.position.set(p.x + rx * 0.245, baseY + 1.09 + bob, p.z + rz * 0.245);
+      pedDummy.rotation.set(stride * 0.78, yaw, 0);
       pedDummy.updateMatrix();
       pedArmsR.setMatrixAt(i, pedDummy.matrix);
     }
-    for (const im of [pedHeads, pedTorsos, pedLegsL, pedLegsR, pedArmsL, pedArmsR]) {
+    for (const im of [pedHeads, pedHair, pedTorsos, pedLegsL, pedLegsR, pedArmsL, pedArmsR, pedShadows]) {
       im.instanceMatrix.needsUpdate = true;
     }
   };
   updatePedestrians(0, 0);
 
   // Dynamic Day / Sunset / Night city lighting & material switcher
+  const swapTowerMaps = (toDay: boolean) => {
+    for (const k of ['downtown', 'neon', 'coast', 'harbor'] as const) {
+      const m = matMap[k];
+      const set = toDay ? dayFacadeSets[k] : facadeSets[k];
+      m.map = set.map;
+      m.roughnessMap = set.roughnessMap;
+      m.bumpMap = set.bumpMap;
+      m.emissiveMap = toDay ? null : facadeSets[k].emissiveMap;
+      m.needsUpdate = true;
+    }
+    skyTowerMat.map = toDay ? dayFacadeSets.downtown.map : facadeSets.downtown.map;
+    skyTowerMat.emissiveMap = toDay ? null : facadeSets.downtown.emissiveMap;
+    skyTowerMat.needsUpdate = true;
+    retailMatWarm.map = toDay ? dayStorefrontWarm : storefrontTex.map;
+    retailMatWarm.emissiveMap = toDay ? null : storefrontTex.emissiveMap;
+    retailMatWarm.needsUpdate = true;
+    retailMatCool.map = toDay ? dayStorefrontCool : storefrontCyan.map;
+    retailMatCool.emissiveMap = toDay ? null : storefrontCyan.emissiveMap;
+    retailMatCool.needsUpdate = true;
+  };
+
   const applyTimeOfDay = (weather: WeatherMode) => {
     const isDay = weather === 'day';
     const isSunset = weather === 'sunset';
     const isNight = !isDay && !isSunset;
+    swapTowerMaps(isDay);
+    for (const nm of nightOnlyMeshes) nm.visible = !isDay;
+    for (const mg of eventMarkers.values()) {
+      const ring = mg.children[0] as THREE.Mesh | undefined;
+      const beam = mg.children[1] as THREE.Mesh | undefined;
+      if (ring && ring.material instanceof THREE.MeshBasicMaterial) {
+        ring.material.opacity = isDay ? 0.34 : 0.72;
+      }
+      if (beam) beam.visible = !isDay;
+    }
 
     if (isDay) {
-      sky.uniforms.uTop.value.setHex(0x1f72dc);
-      sky.uniforms.uMid.value.setHex(0x6db5f5);
-      sky.uniforms.uHorizon.value.setHex(0xe3f1fc);
+      sky.uniforms.uTop.value.setHex(0x2878de);
+      sky.uniforms.uMid.value.setHex(0x74b9f6);
+      sky.uniforms.uHorizon.value.setHex(0xe5f0fa);
       sky.uniforms.uGlow.value.setHex(0xfff4d6);
-      sky.uniforms.uSunColor.value.setHex(0xfff7dc);
-      sky.uniforms.uSunDir.value.set(0.45, 0.56, -0.7).normalize();
+      sky.uniforms.uSunColor.value.setHex(0xfff8de);
+      sky.uniforms.uSunDir.value.set(0.46, 0.56, -0.68).normalize();
       sky.uniforms.uDayMix.value = 1.0;
 
-      groundMat.color.setHex(0x6e7a82);
-      waterMat.color.setHex(0x0c6fa8);
-      waterMat.roughness = 0.22;
-      seawallMat.color.setHex(0x9aa6b5);
-      sidewalkMat.color.setHex(0xb8c2ce);
-      curbMat.color.setHex(0x7c8694);
+      groundMat.color.setHex(0x727d86);
+      waterMat.color.setHex(0x0c6aa3);
+      waterMat.roughness = 0.2;
+      seawallMat.color.setHex(0xa8b2be);
+      sidewalkMat.color.setHex(0xbec3c7);
+      curbMat.color.setHex(0x767e88);
       nsRoadMat.roughnessMap = null;
       ewRoadMat.roughnessMap = null;
       interMat.roughnessMap = null;
-      nsRoadMat.color.setHex(0x737b88);
-      ewRoadMat.color.setHex(0x737b88);
+      nsRoadMat.color.setHex(0x7b8390);
+      ewRoadMat.color.setHex(0x7b8390);
       nsRoadMat.roughness = 0.94;
       ewRoadMat.roughness = 0.94;
       nsRoadMat.envMapIntensity = 0.08;
       ewRoadMat.envMapIntensity = 0.08;
       nsRoadMat.needsUpdate = true;
       ewRoadMat.needsUpdate = true;
-      interMat.color.setHex(0x3a404a);
+      interMat.color.setHex(0x424954);
       interMat.roughness = 0.94;
       interMat.envMapIntensity = 0.08;
       interMat.needsUpdate = true;
-      canopyMat.color.setHex(0x4d9a55);
-      trunkMat.color.setHex(0x6b4f3a);
-      finMat.color.setHex(0x8899ad);
-      corniceMat.color.setHex(0xb8c2cf);
-      roofHvacMat.color.setHex(0x8a95a3);
-      bridgeSteelMat.color.setHex(0x9aa8ba);
+      canopyMat.color.setHex(0xcbe8bf);
+      trunkMat.color.setHex(0xd4c3b2);
+      finMat.color.setHex(0xb3becb);
+      corniceMat.color.setHex(0xc8d0da);
+      roofHvacMat.color.setHex(0x9ca6b2);
+      awningMat.color.setHex(0x3a4654);
+      bridgeSteelMat.color.setHex(0xa2afc0);
       bridgeDeckLightMat.color.setHex(0xdbe4ef);
+      shelterAdMat.color.setHex(0xd8e0e8);
+      bulbMat.color.setHex(0xd1dae4);
 
-      matMap.downtown.color.setHex(0xd4e2f2);
-      matMap.neon.color.setHex(0xe0ddf2);
-      matMap.coast.color.setHex(0xdff0ff);
-      matMap.harbor.color.setHex(0xcbd2dc);
-      matMap.mountain.color.setHex(0x4f6858);
-      matMap.downtown.emissiveIntensity = 0.06;
-      matMap.neon.emissiveIntensity = 0.08;
-      matMap.coast.emissiveIntensity = 0.05;
-      matMap.harbor.emissiveIntensity = 0.04;
-      skyTowerMat.color.setHex(0x9cb4cf);
-      skyTowerMat.emissiveIntensity = 0.05;
-      retailMatWarm.emissiveIntensity = 0.16;
-      retailMatCool.emissiveIntensity = 0.14;
+      matMap.downtown.color.setHex(0xf2f6fa);
+      matMap.neon.color.setHex(0xedeef5);
+      matMap.coast.color.setHex(0xf7f5ef);
+      matMap.harbor.color.setHex(0xe3ded7);
+      matMap.mountain.color.setHex(0x5d7663);
+      for (const k of ['downtown', 'neon', 'coast', 'harbor'] as const) {
+        matMap[k].emissiveIntensity = 0.0;
+        matMap[k].metalness = 0.36;
+        matMap[k].roughness = 0.62;
+        matMap[k].envMapIntensity = 1.05;
+      }
+      skyTowerMat.color.setHex(0xc9d7e6);
+      skyTowerMat.emissiveIntensity = 0.0;
+      retailMatWarm.emissiveIntensity = 0.0;
+      retailMatCool.emissiveIntensity = 0.0;
       halos.visible = false;
       shaftsA.visible = false;
       shaftsB.visible = false;
@@ -1535,19 +1740,27 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       ewRoadMat.needsUpdate = true;
       interMat.color.setHex(0x262933);
       interMat.needsUpdate = true;
-      canopyMat.color.setHex(0x2f5f3b);
-      trunkMat.color.setHex(0x4a372a);
+      canopyMat.color.setHex(0x889e78);
+      trunkMat.color.setHex(0x998070);
       finMat.color.setHex(0x4a5568);
       corniceMat.color.setHex(0x64748b);
       roofHvacMat.color.setHex(0x475569);
+      awningMat.color.setHex(0x1f2937);
       bridgeSteelMat.color.setHex(0x475569);
       bridgeDeckLightMat.color.setHex(0xffd199);
+      shelterAdMat.color.setHex(0xfde68a);
+      bulbMat.color.setHex(0xffffff);
 
       matMap.downtown.color.setHex(0xbfd0e8);
       matMap.neon.color.setHex(0xd4c2eb);
       matMap.coast.color.setHex(0xbfd8ed);
       matMap.harbor.color.setHex(0x9ea8b8);
       matMap.mountain.color.setHex(0x2f3548);
+      for (const k of ['downtown', 'neon', 'coast', 'harbor'] as const) {
+        matMap[k].metalness = 0.58;
+        matMap[k].roughness = 0.72;
+        matMap[k].envMapIntensity = 0.85;
+      }
       matMap.downtown.emissiveIntensity = 0.5;
       matMap.neon.emissiveIntensity = 0.65;
       matMap.coast.emissiveIntensity = 0.45;
@@ -1588,19 +1801,27 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       ewRoadMat.needsUpdate = true;
       interMat.color.setHex(0x0e1116);
       interMat.needsUpdate = true;
-      canopyMat.color.setHex(0x1a4d34);
-      trunkMat.color.setHex(0x3b2c22);
+      canopyMat.color.setHex(0x4a6948);
+      trunkMat.color.setHex(0x635042);
       finMat.color.setHex(0x263142);
       corniceMat.color.setHex(0x2d3748);
       roofHvacMat.color.setHex(0x1e2633);
+      awningMat.color.setHex(0x1f2937);
       bridgeSteelMat.color.setHex(0x222c3c);
       bridgeDeckLightMat.color.setHex(0xffd199);
+      shelterAdMat.color.setHex(0xfde68a);
+      bulbMat.color.setHex(0xffffff);
 
       matMap.downtown.color.setHex(0xdce3ed);
       matMap.neon.color.setHex(0xdce3ed);
       matMap.coast.color.setHex(0xdce3ed);
       matMap.harbor.color.setHex(0xdce3ed);
       matMap.mountain.color.setHex(0x1a2130);
+      for (const k of ['downtown', 'neon', 'coast', 'harbor'] as const) {
+        matMap[k].metalness = 0.58;
+        matMap[k].roughness = 0.72;
+        matMap[k].envMapIntensity = 0.85;
+      }
       matMap.downtown.emissiveIntensity = isNight ? 1.15 : 0.06;
       matMap.neon.emissiveIntensity = 1.25;
       matMap.coast.emissiveIntensity = 1.1;
