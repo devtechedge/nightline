@@ -8,6 +8,9 @@
 
 :root {
   color-scheme: dark;
+  --font-oxanium: "Arial Narrow", "Impact", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --font-jakarta: "Segoe UI", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-jetbrains: ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
   --nl-bg: #050811;
   --nl-surface: rgba(8, 13, 25, 0.88);
   --nl-surface-strong: rgba(10, 16, 30, 0.96);
@@ -44,20 +47,32 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom thin scrollbars inside drawer panels only */
-.nl-scroll::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+/* Overlay hover-reveal scrollbars on inner panes (html/body stay native) */
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body) {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
 }
-.nl-scroll::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.35);
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body):hover,
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body):focus-within {
+  scrollbar-color: rgba(34, 211, 238, 0.55) transparent;
 }
-.nl-scroll::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.35);
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body)::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body)::-webkit-scrollbar-track {
+  background: transparent;
+}
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body)::-webkit-scrollbar-thumb {
+  background: transparent;
   border-radius: 3px;
 }
-.nl-scroll::-webkit-scrollbar-thumb:hover {
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body):hover::-webkit-scrollbar-thumb,
+:where(main, section, aside, div, ul, ol, pre):not(html):not(body):focus-within::-webkit-scrollbar-thumb {
   background: rgba(34, 211, 238, 0.55);
+}
+:where(main, section, aside, div, ul, ol, pre)::-webkit-scrollbar-button {
+  display: none;
 }
 
 /* Clean custom range input for garage and audio controls */
