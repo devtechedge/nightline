@@ -18,6 +18,8 @@ import {
 import { ColliderAABB } from '@/lib/game/physics';
 import { RACE_EVENTS } from '@/lib/data/events';
 
+import { WeatherMode } from '@/lib/game/types';
+
 export interface CityBuildResult {
   group: THREE.Group;
   colliders: ColliderAABB[];
@@ -26,6 +28,8 @@ export interface CityBuildResult {
   waterMesh: THREE.Mesh;
   skyMesh: THREE.Mesh;
   beaconLights: THREE.Mesh[];
+  applyTimeOfDay: (weather: WeatherMode) => void;
+  updatePedestrians: (dt: number, elapsed: number) => void;
   dispose: () => void;
 }
 
@@ -37,17 +41,33 @@ function createSeededRandom(seed: number): () => number {
   };
 }
 
-function buildSkyDome(): { mesh: THREE.Mesh; dispose: () => void } {
+function buildSkyDome(): {
+  mesh: THREE.Mesh;
+  uniforms: {
+    uTop: { value: THREE.Color };
+    uMid: { value: THREE.Color };
+    uHorizon: { value: THREE.Color };
+    uGlow: { value: THREE.Color };
+    uSunColor: { value: THREE.Color };
+    uSunDir: { value: THREE.Vector3 };
+    uDayMix: { value: number };
+  };
+  dispose: () => void;
+} {
   const geo = new THREE.SphereGeometry(1750, 32, 20);
+  const uniforms = {
+    uTop: { value: new THREE.Color(0x1f72dc) },
+    uMid: { value: new THREE.Color(0x6db5f5) },
+    uHorizon: { value: new THREE.Color(0xe3f1fc) },
+    uGlow: { value: new THREE.Color(0xfff4d6) },
+    uSunColor: { value: new THREE.Color(0xfff7dc) },
+    uSunDir: { value: new THREE.Vector3(0.45, 0.52, -0.72).normalize() },
+    uDayMix: { value: 1.0 },
+  };
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
-    uniforms: {
-      uTop: { value: new THREE.Color(0x02050f) },
-      uMid: { value: new THREE.Color(0x09132a) },
-      uHorizon: { value: new THREE.Color(0x162444) },
-      uGlow: { value: new THREE.Color(0x2d1f47) },
-    },
+    uniforms,
     vertexShader: /* glsl */ `
       varying vec3 vWorldDir;
       void main() {
@@ -61,28 +81,62 @@ function buildSkyDome(): { mesh: THREE.Mesh; dispose: () => void } {
       uniform vec3 uMid;
       uniform vec3 uHorizon;
       uniform vec3 uGlow;
+      uniform vec3 uSunColor;
+      uniform vec3 uSunDir;
+      uniform float uDayMix;
       varying vec3 vWorldDir;
 
       float hash(vec2 p) {
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
       }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash(i);
+        float b = hash(i + vec2(1.0, 0.0));
+        float c = hash(i + vec2(0.0, 1.0));
+        float d = hash(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * vnoise(p);
+          p *= 2.03;
+          a *= 0.5;
+        }
+        return v;
+      }
 
       void main() {
-        float h = clamp(vWorldDir.y, 0.0, 1.0);
-        vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.24, h));
-        col = mix(col, uTop, smoothstep(0.22, 0.78, h));
+        vec3 dir = normalize(vWorldDir);
+        float h = clamp(dir.y, 0.0, 1.0);
+        vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
+        col = mix(col, uTop, smoothstep(0.24, 0.82, h));
 
-        // Subtle urban magenta/cyan horizon haze bands from city light pollution
-        float az = atan(vWorldDir.z, vWorldDir.x);
-        float glowBand = exp(-h * 11.0) * (0.45 + 0.55 * sin(az * 2.0 + 0.8));
-        col += uGlow * glowBand * 0.42;
+        // Sun / moon glow + horizon atmospheric scatter
+        float sunAmt = max(0.0, dot(dir, normalize(uSunDir)));
+        col += uGlow * exp(-h * 8.0) * (0.28 + 0.35 * uDayMix);
+        col += uSunColor * pow(sunAmt, 12.0) * 0.28 * (0.35 + 0.65 * uDayMix);
+        col += uSunColor * smoothstep(0.9965, 0.9992, sunAmt) * (0.2 + 0.95 * uDayMix);
 
-        // Crisp subtle high-altitude stars
-        if (h > 0.14) {
-          vec2 uv = floor(vWorldDir.xz / (h + 0.25) * 190.0);
+        // Soft sunlit cumulus clouds in daytime & sunset
+        if (uDayMix > 0.15 && h > 0.05) {
+          vec2 cuv = dir.xz / (h + 0.22) * 1.65;
+          float n = fbm(cuv + vec2(1.4, -0.7));
+          float clouds = smoothstep(0.51, 0.78, n) * smoothstep(0.05, 0.22, h) * smoothstep(0.98, 0.45, h);
+          vec3 cloudCol = mix(vec3(0.86, 0.91, 0.96), vec3(1.0, 0.99, 0.97), 0.5 + 0.5 * sunAmt);
+          col = mix(col, cloudCol, clouds * 0.76 * uDayMix);
+        }
+
+        // Subtle high-altitude stars only at night
+        if (uDayMix < 0.25 && h > 0.14) {
+          vec2 uv = floor(dir.xz / (h + 0.25) * 190.0);
           float s = hash(uv);
           if (s > 0.9965) {
-            col += vec3(0.75, 0.85, 1.0) * smoothstep(0.14, 0.42, h) * 0.65;
+            col += vec3(0.75, 0.85, 1.0) * smoothstep(0.14, 0.42, h) * 0.65 * (1.0 - uDayMix * 4.0);
           }
         }
         gl_FragColor = vec4(col, 1.0);
@@ -93,6 +147,7 @@ function buildSkyDome(): { mesh: THREE.Mesh; dispose: () => void } {
   mesh.frustumCulled = false;
   return {
     mesh,
+    uniforms,
     dispose: () => {
       geo.dispose();
       mat.dispose();
@@ -1244,6 +1299,323 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   }
   group.add(bridgeGroup);
 
+  // 11. Articulated Animated Walking Pedestrians on City Sidewalks (makes Vesper City feel alive!)
+  interface PedestrianState {
+    x: number;
+    z: number;
+    axis: 'x' | 'z';
+    dir: 1 | -1;
+    speed: number;
+    phase: number;
+    minBound: number;
+    maxBound: number;
+  }
+  const peds: PedestrianState[] = [];
+  for (const line of [-240, 0, 240]) {
+    // North-South boulevards
+    for (let z = -430; z <= 430; z += 34) {
+      if (ROAD_GRID_LINES.some((cross) => Math.abs(z - cross) < 19)) continue;
+      for (const side of [-1, 1]) {
+        if (rand() > 0.68) continue;
+        const laneX = line + side * (ROAD_WIDTH * 0.5 + 3.0 + rand() * 1.4);
+        peds.push({
+          x: laneX,
+          z: z + (rand() - 0.5) * 12,
+          axis: 'z',
+          dir: rand() > 0.5 ? 1 : -1,
+          speed: 1.35 + rand() * 0.65,
+          phase: rand() * Math.PI * 2,
+          minBound: -440,
+          maxBound: 440,
+        });
+      }
+    }
+    // East-West cross avenues
+    for (let x = -430; x <= 430; x += 48) {
+      if (ROAD_GRID_LINES.some((cross) => Math.abs(x - cross) < 19)) continue;
+      for (const side of [-1, 1]) {
+        if (rand() > 0.55) continue;
+        const laneZ = line + side * (ROAD_WIDTH * 0.5 + 3.0 + rand() * 1.4);
+        peds.push({
+          x: x + (rand() - 0.5) * 14,
+          z: laneZ,
+          axis: 'x',
+          dir: rand() > 0.5 ? 1 : -1,
+          speed: 1.3 + rand() * 0.7,
+          phase: rand() * Math.PI * 2,
+          minBound: -440,
+          maxBound: 440,
+        });
+      }
+    }
+  }
+  const pedCount = peds.length;
+  const pedHeadGeo = new THREE.SphereGeometry(0.145, 8, 8);
+  const pedTorsoGeo = new THREE.BoxGeometry(0.38, 0.56, 0.22);
+  const pedLegGeo = new THREE.BoxGeometry(0.13, 0.72, 0.14);
+  const pedArmGeo = new THREE.BoxGeometry(0.11, 0.5, 0.11);
+  const pedSkinMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72 });
+  const pedShirtMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
+  const pedPantsMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
+  disposables.push(pedHeadGeo, pedTorsoGeo, pedLegGeo, pedArmGeo, pedSkinMat, pedShirtMat, pedPantsMat);
+
+  const pedHeads = new THREE.InstancedMesh(pedHeadGeo, pedSkinMat, pedCount);
+  const pedTorsos = new THREE.InstancedMesh(pedTorsoGeo, pedShirtMat, pedCount);
+  const pedLegsL = new THREE.InstancedMesh(pedLegGeo, pedPantsMat, pedCount);
+  const pedLegsR = new THREE.InstancedMesh(pedLegGeo, pedPantsMat, pedCount);
+  const pedArmsL = new THREE.InstancedMesh(pedArmGeo, pedShirtMat, pedCount);
+  const pedArmsR = new THREE.InstancedMesh(pedArmGeo, pedShirtMat, pedCount);
+
+  const skinPalette = [0xf2c9a5, 0xe0ac82, 0xc68652, 0x8d5524, 0xf6d5b8, 0xa86b3c];
+  const shirtPalette = [0xef4444, 0x0ea5e9, 0xf8fafc, 0x10b981, 0xf59e0b, 0x6366f1, 0xec4899, 0x1e293b, 0xe2e8f0];
+  const pantsPalette = [0x1e293b, 0x334155, 0x3b4d63, 0x475569, 0x262626, 0x64748b];
+  for (let i = 0; i < pedCount; i++) {
+    tmpColor.setHex(skinPalette[i % skinPalette.length]);
+    pedHeads.setColorAt(i, tmpColor);
+    tmpColor.setHex(shirtPalette[(i * 3) % shirtPalette.length]);
+    pedTorsos.setColorAt(i, tmpColor);
+    pedArmsL.setColorAt(i, tmpColor);
+    pedArmsR.setColorAt(i, tmpColor);
+    tmpColor.setHex(pantsPalette[(i * 5) % pantsPalette.length]);
+    pedLegsL.setColorAt(i, tmpColor);
+    pedLegsR.setColorAt(i, tmpColor);
+  }
+  for (const im of [pedHeads, pedTorsos, pedLegsL, pedLegsR, pedArmsL, pedArmsR]) {
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.frustumCulled = false;
+    group.add(im);
+  }
+
+  const pedDummy = new THREE.Object3D();
+  const updatePedestrians = (dt: number, elapsed: number) => {
+    for (let i = 0; i < pedCount; i++) {
+      const p = peds[i];
+      if (dt > 0) {
+        if (p.axis === 'z') {
+          p.z += p.dir * p.speed * dt;
+          if (p.z > p.maxBound) p.dir = -1;
+          else if (p.z < p.minBound) p.dir = 1;
+        } else {
+          p.x += p.dir * p.speed * dt;
+          if (p.x > p.maxBound) p.dir = -1;
+          else if (p.x < p.minBound) p.dir = 1;
+        }
+      }
+      const stride = Math.sin(elapsed * 5.2 + p.phase) * 0.42;
+      const bob = Math.abs(Math.sin(elapsed * 5.2 + p.phase)) * 0.04;
+      const yaw = p.axis === 'z' ? (p.dir === 1 ? 0 : Math.PI) : p.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
+      const rx = Math.cos(yaw);
+      const rz = -Math.sin(yaw);
+
+      // Base sidewalk Y is ~0.26
+      const baseY = 0.26;
+      pedDummy.scale.set(1, 1, 1);
+
+      pedDummy.position.set(p.x, baseY + 1.56 + bob, p.z);
+      pedDummy.rotation.set(0, yaw, 0);
+      pedDummy.updateMatrix();
+      pedHeads.setMatrixAt(i, pedDummy.matrix);
+
+      pedDummy.position.set(p.x, baseY + 1.12 + bob, p.z);
+      pedDummy.updateMatrix();
+      pedTorsos.setMatrixAt(i, pedDummy.matrix);
+
+      pedDummy.position.set(p.x - rx * 0.1, baseY + 0.42, p.z - rz * 0.1);
+      pedDummy.rotation.set(stride, yaw, 0);
+      pedDummy.updateMatrix();
+      pedLegsL.setMatrixAt(i, pedDummy.matrix);
+
+      pedDummy.position.set(p.x + rx * 0.1, baseY + 0.42, p.z + rz * 0.1);
+      pedDummy.rotation.set(-stride, yaw, 0);
+      pedDummy.updateMatrix();
+      pedLegsR.setMatrixAt(i, pedDummy.matrix);
+
+      pedDummy.position.set(p.x - rx * 0.26, baseY + 1.1 + bob, p.z - rz * 0.26);
+      pedDummy.rotation.set(-stride * 0.8, yaw, 0);
+      pedDummy.updateMatrix();
+      pedArmsL.setMatrixAt(i, pedDummy.matrix);
+
+      pedDummy.position.set(p.x + rx * 0.26, baseY + 1.1 + bob, p.z + rz * 0.26);
+      pedDummy.rotation.set(stride * 0.8, yaw, 0);
+      pedDummy.updateMatrix();
+      pedArmsR.setMatrixAt(i, pedDummy.matrix);
+    }
+    for (const im of [pedHeads, pedTorsos, pedLegsL, pedLegsR, pedArmsL, pedArmsR]) {
+      im.instanceMatrix.needsUpdate = true;
+    }
+  };
+  updatePedestrians(0, 0);
+
+  // Dynamic Day / Sunset / Night city lighting & material switcher
+  const applyTimeOfDay = (weather: WeatherMode) => {
+    const isDay = weather === 'day';
+    const isSunset = weather === 'sunset';
+    const isNight = !isDay && !isSunset;
+
+    if (isDay) {
+      sky.uniforms.uTop.value.setHex(0x1f72dc);
+      sky.uniforms.uMid.value.setHex(0x6db5f5);
+      sky.uniforms.uHorizon.value.setHex(0xe3f1fc);
+      sky.uniforms.uGlow.value.setHex(0xfff4d6);
+      sky.uniforms.uSunColor.value.setHex(0xfff7dc);
+      sky.uniforms.uSunDir.value.set(0.45, 0.56, -0.7).normalize();
+      sky.uniforms.uDayMix.value = 1.0;
+
+      groundMat.color.setHex(0x6e7a82);
+      waterMat.color.setHex(0x0c6fa8);
+      waterMat.roughness = 0.22;
+      seawallMat.color.setHex(0x9aa6b5);
+      sidewalkMat.color.setHex(0xb8c2ce);
+      curbMat.color.setHex(0x7c8694);
+      nsRoadMat.roughnessMap = null;
+      ewRoadMat.roughnessMap = null;
+      interMat.roughnessMap = null;
+      nsRoadMat.color.setHex(0x737b88);
+      ewRoadMat.color.setHex(0x737b88);
+      nsRoadMat.roughness = 0.94;
+      ewRoadMat.roughness = 0.94;
+      nsRoadMat.envMapIntensity = 0.08;
+      ewRoadMat.envMapIntensity = 0.08;
+      nsRoadMat.needsUpdate = true;
+      ewRoadMat.needsUpdate = true;
+      interMat.color.setHex(0x3a404a);
+      interMat.roughness = 0.94;
+      interMat.envMapIntensity = 0.08;
+      interMat.needsUpdate = true;
+      canopyMat.color.setHex(0x4d9a55);
+      trunkMat.color.setHex(0x6b4f3a);
+      finMat.color.setHex(0x8899ad);
+      corniceMat.color.setHex(0xb8c2cf);
+      roofHvacMat.color.setHex(0x8a95a3);
+      bridgeSteelMat.color.setHex(0x9aa8ba);
+      bridgeDeckLightMat.color.setHex(0xdbe4ef);
+
+      matMap.downtown.color.setHex(0xd4e2f2);
+      matMap.neon.color.setHex(0xe0ddf2);
+      matMap.coast.color.setHex(0xdff0ff);
+      matMap.harbor.color.setHex(0xcbd2dc);
+      matMap.mountain.color.setHex(0x4f6858);
+      matMap.downtown.emissiveIntensity = 0.06;
+      matMap.neon.emissiveIntensity = 0.08;
+      matMap.coast.emissiveIntensity = 0.05;
+      matMap.harbor.emissiveIntensity = 0.04;
+      skyTowerMat.color.setHex(0x9cb4cf);
+      skyTowerMat.emissiveIntensity = 0.05;
+      retailMatWarm.emissiveIntensity = 0.16;
+      retailMatCool.emissiveIntensity = 0.14;
+      halos.visible = false;
+      shaftsA.visible = false;
+      shaftsB.visible = false;
+      pools.visible = false;
+    } else if (isSunset) {
+      sky.uniforms.uTop.value.setHex(0x2d356b);
+      sky.uniforms.uMid.value.setHex(0xa85772);
+      sky.uniforms.uHorizon.value.setHex(0xf9b476);
+      sky.uniforms.uGlow.value.setHex(0xf97316);
+      sky.uniforms.uSunColor.value.setHex(0xffd28a);
+      sky.uniforms.uSunDir.value.set(-0.55, 0.16, -0.82).normalize();
+      sky.uniforms.uDayMix.value = 0.55;
+
+      groundMat.color.setHex(0x2b2d3c);
+      waterMat.color.setHex(0x1f365c);
+      waterMat.roughness = 0.18;
+      seawallMat.color.setHex(0x646b7d);
+      sidewalkMat.color.setHex(0x9ca3af);
+      curbMat.color.setHex(0x6b7280);
+      nsRoadMat.roughnessMap = asphalt.roughnessMap;
+      ewRoadMat.roughnessMap = asphalt.roughnessMap;
+      interMat.roughnessMap = asphalt.roughnessMap;
+      nsRoadMat.color.setHex(0x6b7280);
+      ewRoadMat.color.setHex(0x6b7280);
+      nsRoadMat.roughness = 0.78;
+      ewRoadMat.roughness = 0.78;
+      nsRoadMat.envMapIntensity = 0.25;
+      ewRoadMat.envMapIntensity = 0.25;
+      nsRoadMat.needsUpdate = true;
+      ewRoadMat.needsUpdate = true;
+      interMat.color.setHex(0x262933);
+      interMat.needsUpdate = true;
+      canopyMat.color.setHex(0x2f5f3b);
+      trunkMat.color.setHex(0x4a372a);
+      finMat.color.setHex(0x4a5568);
+      corniceMat.color.setHex(0x64748b);
+      roofHvacMat.color.setHex(0x475569);
+      bridgeSteelMat.color.setHex(0x475569);
+      bridgeDeckLightMat.color.setHex(0xffd199);
+
+      matMap.downtown.color.setHex(0xbfd0e8);
+      matMap.neon.color.setHex(0xd4c2eb);
+      matMap.coast.color.setHex(0xbfd8ed);
+      matMap.harbor.color.setHex(0x9ea8b8);
+      matMap.mountain.color.setHex(0x2f3548);
+      matMap.downtown.emissiveIntensity = 0.5;
+      matMap.neon.emissiveIntensity = 0.65;
+      matMap.coast.emissiveIntensity = 0.45;
+      matMap.harbor.emissiveIntensity = 0.4;
+      skyTowerMat.color.setHex(0x4a5578);
+      skyTowerMat.emissiveIntensity = 0.35;
+      retailMatWarm.emissiveIntensity = 0.65;
+      retailMatCool.emissiveIntensity = 0.55;
+      halos.visible = true;
+      shaftsA.visible = true;
+      shaftsB.visible = true;
+      pools.visible = true;
+    } else {
+      sky.uniforms.uTop.value.setHex(0x02050f);
+      sky.uniforms.uMid.value.setHex(0x09132a);
+      sky.uniforms.uHorizon.value.setHex(0x162444);
+      sky.uniforms.uGlow.value.setHex(0x2d1f47);
+      sky.uniforms.uSunColor.value.setHex(0x93c5fd);
+      sky.uniforms.uSunDir.value.set(0.4, 0.45, -0.8).normalize();
+      sky.uniforms.uDayMix.value = 0.0;
+
+      groundMat.color.setHex(0x060912);
+      waterMat.color.setHex(0x030c18);
+      waterMat.roughness = 0.14;
+      seawallMat.color.setHex(0x161d29);
+      sidewalkMat.color.setHex(0xffffff);
+      curbMat.color.setHex(0x333c4a);
+      nsRoadMat.roughnessMap = asphalt.roughnessMap;
+      ewRoadMat.roughnessMap = asphalt.roughnessMap;
+      interMat.roughnessMap = asphalt.roughnessMap;
+      nsRoadMat.color.setHex(0xbec3cc);
+      ewRoadMat.color.setHex(0xbec3cc);
+      nsRoadMat.roughness = 0.8;
+      ewRoadMat.roughness = 0.8;
+      nsRoadMat.envMapIntensity = 0.24;
+      ewRoadMat.envMapIntensity = 0.24;
+      nsRoadMat.needsUpdate = true;
+      ewRoadMat.needsUpdate = true;
+      interMat.color.setHex(0x0e1116);
+      interMat.needsUpdate = true;
+      canopyMat.color.setHex(0x1a4d34);
+      trunkMat.color.setHex(0x3b2c22);
+      finMat.color.setHex(0x263142);
+      corniceMat.color.setHex(0x2d3748);
+      roofHvacMat.color.setHex(0x1e2633);
+      bridgeSteelMat.color.setHex(0x222c3c);
+      bridgeDeckLightMat.color.setHex(0xffd199);
+
+      matMap.downtown.color.setHex(0xdce3ed);
+      matMap.neon.color.setHex(0xdce3ed);
+      matMap.coast.color.setHex(0xdce3ed);
+      matMap.harbor.color.setHex(0xdce3ed);
+      matMap.mountain.color.setHex(0x1a2130);
+      matMap.downtown.emissiveIntensity = isNight ? 1.15 : 0.06;
+      matMap.neon.emissiveIntensity = 1.25;
+      matMap.coast.emissiveIntensity = 1.1;
+      matMap.harbor.emissiveIntensity = 0.9;
+      skyTowerMat.color.setHex(0x162238);
+      skyTowerMat.emissiveIntensity = 0.42;
+      retailMatWarm.emissiveIntensity = 1.05;
+      retailMatCool.emissiveIntensity = 1.0;
+      halos.visible = true;
+      shaftsA.visible = true;
+      shaftsB.visible = true;
+      pools.visible = true;
+    }
+  };
+  applyTimeOfDay('day');
 
   return {
     group,
@@ -1253,6 +1625,8 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     waterMesh,
     skyMesh: sky.mesh,
     beaconLights,
+    applyTimeOfDay,
+    updatePedestrians,
     dispose: () => {
       for (const d of disposables) d.dispose();
     },

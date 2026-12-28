@@ -341,6 +341,7 @@ export class NightlineEngine {
 
     // Build ambient traffic
     this.buildTraffic();
+    this.applyWeatherMood(this.save.settings.weather);
 
     // Build pooled soft-billboard particle system (tire smoke puffs, sparks, nitrous)
     const pCount = 220;
@@ -635,19 +636,33 @@ export class NightlineEngine {
   }
 
   private buildTraffic(): void {
-    const colors = ['#475569', '#334155', '#64748b', '#1e293b', '#94a3b8'];
-    const trafficSpecs = [VEHICLES[0], VEHICLES[1], VEHICLES[4]];
-    for (let i = 0; i < 14; i++) {
+    const paintConfigs: { color: string; accent: string; plate: string; finish: 'metallic' | 'gloss' | 'pearlescent' }[] = [
+      { color: '#dc2626', accent: '#f8fafc', plate: 'VSP-104', finish: 'gloss' },
+      { color: '#f8fafc', accent: '#0ea5e9', plate: 'CAL-882', finish: 'pearlescent' },
+      { color: '#2563eb', accent: '#e2e8f0', plate: 'MRD-512', finish: 'metallic' },
+      { color: '#f59e0b', accent: '#0f172a', plate: 'SUN-209', finish: 'metallic' },
+      { color: '#10b981', accent: '#0f172a', plate: 'BAY-441', finish: 'metallic' },
+      { color: '#ea580c', accent: '#1e293b', plate: 'APX-773', finish: 'gloss' },
+      { color: '#cbd5e1', accent: '#334155', plate: 'GLX-318', finish: 'metallic' },
+      { color: '#0f172a', accent: '#f59e0b', plate: 'SLV-990', finish: 'metallic' },
+    ];
+    const trafficSpecs = [VEHICLES[0], VEHICLES[1], VEHICLES[2], VEHICLES[3], VEHICLES[4], VEHICLES[5]];
+    for (let i = 0; i < 24; i++) {
       const spec = trafficSpecs[i % trafficSpecs.length];
+      const pc = paintConfigs[i % paintConfigs.length];
       const custom = createDefaultCustomization(spec);
-      custom.paintColor = colors[i % colors.length];
+      custom.paintColor = pc.color;
+      custom.paintAccent = pc.accent;
+      custom.paintFinish = pc.finish;
+      custom.licensePlate = pc.plate;
       custom.neonEnabled = false;
-      custom.spoiler = 0;
+      custom.rims = i % 4;
+      custom.spoiler = i % 3 === 0 ? 2 : 1;
       const rig = buildVehicleMesh(spec, custom);
       const axis: 'x' | 'z' = i % 2 === 0 ? 'z' : 'x';
-      const line = ROAD_GRID_LINES[i % ROAD_GRID_LINES.length];
+      const line = i < 4 ? 0 : ROAD_GRID_LINES[i % ROAD_GRID_LINES.length];
       const dir: 1 | -1 = i % 4 < 2 ? 1 : -1;
-      const pos = ((i * 173) % 1000) - 500;
+      const pos = i < 4 ? -125 + i * 38 : ((i * 137) % 920) - 460;
       this.scene.add(rig.root);
       this.trafficCars.push({
         rig,
@@ -655,12 +670,13 @@ export class NightlineEngine {
         laneCoord: line + (dir === 1 ? 5.2 : -5.2),
         pos,
         dir,
-        speed: 11 + (i % 4) * 2.5,
+        speed: 11 + (i % 5) * 2.4,
       });
     }
   }
 
   public applyWeatherMood(weather: WeatherMode): void {
+    const isDay = weather === 'day';
     let bg = 0x070a10;
     let fogDensity = 0.0022;
     let keyInt = 1.3;
@@ -680,34 +696,54 @@ export class NightlineEngine {
       keyInt = 0.92;
       hemiInt = 0.5;
     } else if (weather === 'sunset') {
-      bg = 0x261529;
-      fogDensity = 0.002;
-      keyCol = 0xf59e0b;
-      keyInt = 2.1;
-      hemiSky = 0xf472b6;
-      hemiGround = 0x1e1b4b;
-      hemiInt = 1.05;
-    } else if (weather === 'day') {
-      bg = 0x3a5a85;
+      bg = 0xd98a6c;
       fogDensity = 0.0014;
-      keyCol = 0xfff8e7;
-      keyInt = 2.6;
-      hemiSky = 0xbae6fd;
-      hemiGround = 0x1e293b;
-      hemiInt = 1.35;
+      keyCol = 0xffc070;
+      keyInt = 2.4;
+      hemiSky = 0xfbbf72;
+      hemiGround = 0x3b2c44;
+      hemiInt = 1.18;
+    } else if (weather === 'day') {
+      bg = 0xa9d2f5;
+      fogDensity = 0.00068;
+      keyCol = 0xfffdf2;
+      keyInt = 3.2;
+      hemiSky = 0xdff2ff;
+      hemiGround = 0x6e7b88;
+      hemiInt = 1.75;
     }
 
     this.scene.background = new THREE.Color(bg);
     this.scene.fog = new THREE.FogExp2(bg, fogDensity);
     this.scene.environmentIntensity =
-      weather === 'day' ? 0.9 : weather === 'sunset' ? 0.78 : weather === 'heavy-rain' ? 0.62 : 0.72;
-    this.bloomPass && (this.bloomPass.strength = weather === 'day' ? 0.12 : 0.34);
+      weather === 'day' ? 1.0 : weather === 'sunset' ? 0.85 : weather === 'heavy-rain' ? 0.62 : 0.72;
+    this.bloomPass && (this.bloomPass.strength = isDay ? 0.06 : weather === 'sunset' ? 0.14 : 0.34);
+    this.renderer && (this.renderer.toneMappingExposure = isDay ? 1.08 : 1.15);
     this.keyLight.color.setHex(keyCol);
     this.keyLight.intensity = keyInt;
     this.hemiLight.color.setHex(hemiSky);
     this.hemiLight.groundColor.setHex(hemiGround);
     this.hemiLight.intensity = hemiInt;
     this.rainMesh && (this.rainMesh.visible = weather === 'light-rain' || weather === 'heavy-rain');
+    this.city?.applyTimeOfDay(weather);
+
+    // Hide artificial ground headlight glare & underglow neon in bright sunny daylight
+    const showNightGlow = !isDay;
+    if (this.playerRig) {
+      if (this.playerRig.headlightPool) this.playerRig.headlightPool.visible = showNightGlow;
+      if (this.playerRig.underglowLight) this.playerRig.underglowLight.visible = showNightGlow;
+    }
+    for (const tc of this.trafficCars) {
+      if (tc.rig.headlightPool) tc.rig.headlightPool.visible = showNightGlow;
+      if (tc.rig.underglowLight) tc.rig.underglowLight.visible = showNightGlow;
+    }
+    for (const rig of this.aiRigs.values()) {
+      if (rig.headlightPool) rig.headlightPool.visible = showNightGlow;
+      if (rig.underglowLight) rig.underglowLight.visible = showNightGlow;
+    }
+    for (const rig of this.policeRigs.values()) {
+      if (rig.headlightPool) rig.headlightPool.visible = showNightGlow;
+    }
   }
 
   public syncSave(save: SaveDataV1, rebuildCar = false): void {
@@ -744,6 +780,9 @@ export class NightlineEngine {
       this.playerRig.dispose();
     }
     this.playerRig = buildVehicleMesh(this.activeSpec, this.activeCustom);
+    const showNightGlow = this.save.settings.weather !== 'day';
+    if (this.playerRig.headlightPool) this.playerRig.headlightPool.visible = showNightGlow;
+    if (this.playerRig.underglowLight) this.playerRig.underglowLight.visible = showNightGlow;
     this.playerRig.root.position.set(this.physics.x, this.physics.y, this.physics.z);
     this.playerRig.root.rotation.y = this.physics.heading;
     this.scene.add(this.playerRig.root);
@@ -1165,6 +1204,7 @@ export class NightlineEngine {
     if (this.mode === 'title') {
       this.updateTitleShowcase(dt);
       this.updateTraffic(dt);
+      this.city.updatePedestrians(dt, this.elapsedSec);
       this.composer.render();
       this.scheduleNextFrame();
       return;
@@ -1481,6 +1521,7 @@ export class NightlineEngine {
     this.syncPoliceVisuals();
     this.syncAiVisuals();
     this.updateTraffic(dt);
+    this.city.updatePedestrians(dt, this.elapsedSec);
     this.updateParticlesAndRain(dt);
     this.updateDrivingCamera(dt);
 

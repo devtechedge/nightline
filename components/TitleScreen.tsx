@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Play, Wrench, Map as MapIcon, Trophy, Settings, User } from 'lucide-react';
+import { Play, Wrench, Map as MapIcon, Trophy, Settings, User, Sun, Moon } from 'lucide-react';
 import { useGameStore } from '@/lib/state/gameStore';
 import { getVehicleSpec } from '@/lib/data/vehicles';
 import { computeVehicleStats } from '@/lib/data/upgrades';
@@ -14,6 +14,8 @@ interface TitleScreenProps {
 export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) {
   const save = useGameStore((s) => s.save);
   const setScreen = useGameStore((s) => s.setScreen);
+  const updateSettings = useGameStore((s) => s.updateSettings);
+  const isDay = save.settings.weather === 'day';
   const vehicle = getVehicleSpec(save.selectedVehicleId);
   const owned = save.ownedVehicles[save.selectedVehicleId];
   const stats = owned ? computeVehicleStats(vehicle, owned.upgrades) : null;
@@ -22,17 +24,19 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 sm:p-6 md:p-10">
       {/* Upper scrim for crisp text contrast without blocking central car showcase */}
       <div
-        className="pointer-events-none fixed inset-x-0 top-0 h-72"
+        className="pointer-events-none fixed inset-x-0 top-0 h-64"
         style={{
-          background:
-            'linear-gradient(180deg, rgba(5,8,17,0.82) 0%, rgba(5,8,17,0.38) 58%, rgba(5,8,17,0) 100%)',
+          background: isDay
+            ? 'linear-gradient(180deg, rgba(12,24,44,0.52) 0%, rgba(12,24,44,0.18) 56%, rgba(12,24,44,0) 100%)'
+            : 'linear-gradient(180deg, rgba(5,8,17,0.82) 0%, rgba(5,8,17,0.38) 58%, rgba(5,8,17,0) 100%)',
         }}
       />
       <div
-        className="pointer-events-none fixed inset-x-0 bottom-0 h-44"
+        className="pointer-events-none fixed inset-x-0 bottom-0 h-36"
         style={{
-          background:
-            'linear-gradient(0deg, rgba(5,8,17,0.88) 0%, rgba(5,8,17,0.35) 60%, rgba(5,8,17,0) 100%)',
+          background: isDay
+            ? 'linear-gradient(0deg, rgba(10,18,32,0.58) 0%, rgba(10,18,32,0.18) 56%, rgba(10,18,32,0) 100%)'
+            : 'linear-gradient(0deg, rgba(5,8,17,0.88) 0%, rgba(5,8,17,0.35) 60%, rgba(5,8,17,0) 100%)',
         }}
       />
 
@@ -105,6 +109,15 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
 
         {/* Quiet Top-Right Utility Controls */}
         <div className="relative z-10 flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
+          <button
+            type="button"
+            aria-label={isDay ? 'Switch to Night Mode' : 'Switch to Day Mode'}
+            title={isDay ? 'Switch to Night' : 'Switch to Sunny Day'}
+            onClick={() => updateSettings({ weather: isDay ? 'clear-night' : 'day' })}
+            className="p-2.5 panel-surface rounded text-amber-300 hover:text-amber-200 hover:border-amber-400/50 transition-colors cursor-pointer"
+          >
+            {isDay ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4 text-cyan-300" />}
+          </button>
           <button
             type="button"
             aria-label="Open World Map"

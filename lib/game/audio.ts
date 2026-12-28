@@ -26,7 +26,7 @@ export class AudioEngine {
     musicVolume: 0.35,
     muted: false,
     quality: 'balanced',
-    weather: 'clear-night',
+    weather: 'day',
     difficulty: 'street',
     manualTransmission: false,
     speedUnit: 'kmh',

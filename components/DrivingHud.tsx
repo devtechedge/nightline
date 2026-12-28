@@ -12,6 +12,8 @@ import {
   Trophy,
   Flame,
   ShieldAlert,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { HudSnapshot } from '@/lib/game/types';
 import { useGameStore } from '@/lib/state/gameStore';
@@ -53,6 +55,8 @@ export function DrivingHud({
   onTouchChange,
 }: DrivingHudProps) {
   const save = useGameStore((s) => s.save);
+  const updateSettings = useGameStore((s) => s.updateSettings);
+  const isDay = save.settings.weather === 'day';
   const isTouchDevice = React.useSyncExternalStore(
     () => () => {},
     () => 'ontouchstart' in window || navigator.maxTouchPoints > 0,
@@ -245,6 +249,19 @@ export function DrivingHud({
             className="p-2 panel-surface rounded text-rose-300 hover:text-rose-200 cursor-pointer"
           >
             <Flame className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={isDay ? 'Switch to Night Mode' : 'Switch to Sunny Day'}
+            title={isDay ? 'Switch to Night' : 'Switch to Sunny Day'}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              updateSettings({ weather: isDay ? 'clear-night' : 'day' });
+            }}
+            className="p-2 panel-surface rounded text-amber-300 hover:text-amber-200 cursor-pointer"
+          >
+            {isDay ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4 text-cyan-300" />}
           </button>
           <button
             type="button"

@@ -11,7 +11,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   musicVolume: 0.4,
   muted: false,
   quality: 'balanced',
-  weather: 'clear-night',
+  weather: 'day',
   difficulty: 'street',
   manualTransmission: false,
   speedUnit: 'kmh',
@@ -55,7 +55,7 @@ export function createDefaultSave(): SaveDataV1 {
     },
     career: {
       week: 1,
-      timeOfDay: 'night',
+      timeOfDay: 'day',
       dayCashEarned: 0,
       nightRepEarned: 0,
       completedEventIds: [],
@@ -179,7 +179,15 @@ export function loadSave(): SaveDataV1 {
   try {
     const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
     if (!raw) return createDefaultSave();
-    return validateAndMigrateSave(JSON.parse(raw));
+    const migrated = validateAndMigrateSave(JSON.parse(raw));
+    // One-time upgrade so returning users from the old night-only build start in bright sunny day mode
+    if (!window.localStorage.getItem('nightline_day_default_v2')) {
+      migrated.settings.weather = 'day';
+      migrated.career.timeOfDay = 'day';
+      window.localStorage.setItem('nightline_day_default_v2', '1');
+      persistSave(migrated);
+    }
+    return migrated;
   } catch {
     return createDefaultSave();
   }

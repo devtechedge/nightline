@@ -322,11 +322,11 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 onChange={(e) => updateSettings({ weather: e.target.value as WeatherMode })}
                 className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-2 text-white"
               >
+                <option value="day">Sunny Day (Default)</option>
+                <option value="sunset">Sunset Horizon</option>
                 <option value="clear-night">Clear Night</option>
                 <option value="light-rain">Light Rain (Reduced Grip)</option>
                 <option value="heavy-rain">Heavy Rain (Wet Drift)</option>
-                <option value="sunset">Sunset Horizon</option>
-                <option value="day">Daytime Clear</option>
               </select>
             </label>
 
