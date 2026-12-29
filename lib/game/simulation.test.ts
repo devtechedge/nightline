@@ -24,10 +24,19 @@ import {
 } from './police';
 import { createAiRacer, stepAiRacer } from './ai';
 import { disposeObjectTree } from './vehicleMesh';
+import { getTrafficSignalPhase } from './world/shaders';
+import { shouldStopForTrafficSignal } from './systems/TrafficSystem';
+import { interpolateReplayFrame, ReplayRecorder } from './systems/ReplayRecorder';
+import {
+  computeGhostDeltaMs,
+  deserializeGhostRun,
+  sampleGhostAtTime,
+  serializeGhostRun,
+} from './systems/GhostSystem';
 import { applyRaceResultToSave, evaluateRaceResult } from './progression';
 import { createDefaultSave, importSaveJson, validateAndMigrateSave } from './storage';
 import { RACE_EVENTS } from '../data/events';
-import { InputState } from './types';
+import { InputState, type ReplayFrame } from './types';
 
 function neutralInput(overrides: Partial<InputState> = {}): InputState {
   return {
@@ -546,3 +555,109 @@ test('disposeObjectTree disposes every unique geometry and material in a rig hie
   assert.equal(disposedGeos, 2);
   assert.equal(disposedMats, 3);
 });
+
+test('getTrafficSignalPhase cycles through 0-3 every 16s and shouldStopForTrafficSignal reacts accurately', () => {
+  assert.equal(getTrafficSignalPhase(0), 0);
+  assert.equal(getTrafficSignalPhase(5.9), 0);
+  assert.equal(getTrafficSignalPhase(6.1), 1);
+  assert.equal(getTrafficSignalPhase(8.1), 2);
+  assert.equal(getTrafficSignalPhase(14.1), 3);
+  assert.equal(getTrafficSignalPhase(16.2), 0);
+
+  // At grid line 0, approaching from z = -20 moving +1 (distToStop = 20 in [11, 29])
+  assert.equal(shouldStopForTrafficSignal('z', -20, 1, 2), true);
+  assert.equal(shouldStopForTrafficSignal('z', -20, 1, 3), true);
+  assert.equal(shouldStopForTrafficSignal('z', -20, 1, 0), false);
+  // Outside approach window
+  assert.equal(shouldStopForTrafficSignal('z', -60, 1, 2), false);
+  // East-west car stops during NS green/amber (phases 0 and 1)
+  assert.equal(shouldStopForTrafficSignal('x', -20, 1, 0), true);
+  assert.equal(shouldStopForTrafficSignal('x', -20, 1, 2), false);
+  // Undefined signal phase never stops
+  assert.equal(shouldStopForTrafficSignal('z', -20, 1, undefined), false);
+});
+
+test('interpolateReplayFrame wraps angles across +-PI and ReplayRecorder obeys ring-buffer capacity', () => {
+  const mk = (t: number, x: number, heading: number): ReplayFrame => ({
+    t,
+    x,
+    y: 0,
+    z: 0,
+    heading,
+    pitch: 0,
+    roll: 0,
+    steer: 0,
+    speedKmh: t * 10,
+    nitrousActive: false,
+    braking: t > 0.5,
+    wheelSpin: t,
+    bikeLean: 0,
+    wheelieAngle: 0,
+  });
+
+  const mid = interpolateReplayFrame(mk(0, 0, Math.PI - 0.1), mk(1, 10, -Math.PI + 0.1), 0.5);
+  assert.equal(mid.x, 5);
+  assert.ok(Math.abs(Math.abs(mid.heading) - Math.PI) < 0.01, `expected wrapped angle near +-PI, got ${mid.heading}`);
+  assert.equal(mid.speedKmh, 5);
+
+  const rec = new ReplayRecorder(12, 60);
+  assert.equal(rec.enter(), false); // needs >= 10 frames
+  for (let i = 0; i < 20; i++) {
+    rec.record(1 / 60, mk(i / 60, i, 0));
+  }
+  assert.equal(rec.frames.length, 12);
+  assert.equal(rec.enter(), true);
+  rec.setControl({ progress: 0.5, speed: 2, cameraPreset: 'chase' });
+  assert.equal(rec.cameraPreset, 'chase');
+  const frame = rec.step(1 / 60);
+  assert.ok(frame !== null && frame.x > rec.frames[0].x);
+});
+
+test('GhostSystem helpers interpolate, compute delta, and round-trip JSON cleanly', () => {
+  const frames = [
+    { t: 0, x: 0, y: 0, z: 0, heading: 0 },
+    { t: 2, x: 0, y: 0, z: -40, heading: 0 },
+  ];
+  const sample = sampleGhostAtTime(frames, 1);
+  assert.ok(sample !== null);
+  assert.equal(sample.z, -20);
+  assert.equal(sampleGhostAtTime([], 1), null);
+
+  // Player 10m ahead (heading north -> -Z) at 20 m/s => -500ms
+  const deltaAhead = computeGhostDeltaMs(0, -30, 0, 20, sample);
+  assert.equal(deltaAhead, -500);
+  const deltaBehind = computeGhostDeltaMs(0, -10, 0, 20, sample);
+  assert.equal(deltaBehind, 500);
+
+  const json = serializeGhostRun({
+    eventId: 'evt-1',
+    vehicleId: 'kuro-s14',
+    timeSec: 2.0,
+    score: 1200,
+    savedAt: '2026-01-01T00:00:00.000Z',
+    frames,
+  });
+  const parsed = deserializeGhostRun(json);
+  assert.ok(parsed !== null);
+  assert.equal(parsed.eventId, 'evt-1');
+  assert.equal(parsed.frames.length, 2);
+  assert.equal(deserializeGhostRun('{bad-json'), null);
+  assert.equal(deserializeGhostRun(JSON.stringify({ eventId: 'x', vehicleId: 'y', timeSec: 1, frames: [] })), null);
+});
+
+test('repeated disposeObjectTree cycles cleanly dispose every rig allocation', () => {
+  let totalGeo = 0;
+  let totalMat = 0;
+  for (let i = 0; i < 5; i++) {
+    const g = new THREE.Group();
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    const mat = new THREE.MeshStandardMaterial({ color: i * 1000 });
+    g.add(new THREE.Mesh(box, mat));
+    const c = disposeObjectTree(g);
+    totalGeo += c.geometries;
+    totalMat += c.materials;
+  }
+  assert.equal(totalGeo, 5);
+  assert.equal(totalMat, 5);
+});
+

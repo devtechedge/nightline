@@ -1,0 +1,142 @@
+import { AudioEngine } from '@/lib/game/audio';
+import type { ParticleSystem } from '@/lib/game/systems/ParticleSystem';
+import type {
+  GameSettings,
+  PoliceSystemState,
+  VehiclePhysicsState,
+  VehicleSpec,
+  WeatherMode,
+} from '@/lib/game/types';
+
+/**
+ * Coordinates procedural Web Audio synthesis with game state: engine RPM/load,
+ * lift-off exhaust backfires, distant rolling thunder, gear shift pops, and
+ * nearest police siren spatialization.
+ */
+export class AudioDirector {
+  public readonly engine = new AudioEngine();
+  private lastThrottle = 0;
+  private backfireCooldown = 0;
+  private thunderTimer = 14;
+
+  public unlock(): void {
+    this.engine.unlock();
+  }
+
+  public updateSettings(settings: GameSettings): void {
+    this.engine.updateSettings(settings);
+  }
+
+  public setRadioEnabled(enabled: boolean): void {
+    this.engine.setRadioEnabled(enabled);
+  }
+
+  public playCollision(intensity: number): void {
+    this.engine.playCollision(intensity);
+  }
+
+  public playShiftPop(): void {
+    this.engine.playShiftPop();
+  }
+
+  public playCountdownBeep(isGo = false): void {
+    this.engine.playCountdownBeep(isGo);
+  }
+
+  public playResultCue(won: boolean): void {
+    this.engine.playResultCue(won);
+  }
+
+  public updatePaused(spec: VehicleSpec, physics: VehiclePhysicsState, elapsedSec: number): void {
+    this.engine.updateFrame({
+      spec,
+      rpm: physics.rpm,
+      turboSpool: 0,
+      isDrifting: false,
+      driftIntensity: 0,
+      nitrousActive: false,
+      heatLevel: 0,
+      active: false,
+      rainIntensity: 0,
+      time: elapsedSec,
+    });
+  }
+
+  public updateDriving(opts: {
+    dt: number;
+    simDt: number;
+    elapsedSec: number;
+    throttle: number;
+    horn: boolean;
+    spec: VehicleSpec;
+    physics: VehiclePhysicsState;
+    police: PoliceSystemState;
+    weather: WeatherMode;
+    particles: ParticleSystem;
+  }): void {
+    const { dt, simDt, elapsedSec, throttle, horn, spec, physics, police, weather, particles } = opts;
+    if (this.backfireCooldown > 0) this.backfireCooldown -= dt;
+
+    // Sharp throttle lift-off at high RPM triggers exhaust crackle + flame burst
+    if (
+      this.lastThrottle > 0.7 &&
+      throttle < 0.15 &&
+      physics.rpm > spec.handling.redlineRpm * 0.68 &&
+      this.backfireCooldown <= 0
+    ) {
+      this.engine.playBackfire();
+      const bx = Math.sin(physics.heading) * 2.15;
+      const bz = Math.cos(physics.heading) * 2.15;
+      particles.emitBackfire(physics.x + bx, 0.44, physics.z + bz, bx * 0.4, bz * 0.4);
+      this.backfireCooldown = 0.42;
+    }
+    this.lastThrottle = throttle;
+
+    // Distant rolling thunder in heavy rain
+    if (weather === 'heavy-rain') {
+      this.thunderTimer -= simDt;
+      if (this.thunderTimer <= 0) {
+        this.engine.playThunder();
+        this.thunderTimer = 14 + Math.random() * 12;
+      }
+    } else {
+      this.thunderTimer = 14;
+    }
+
+    // Spatialized nearest police cruiser offset for Doppler siren panning
+    let nearestPolOffset: { dx: number; dz: number } | null = null;
+    let bestPolD = Infinity;
+    for (const u of police.units) {
+      const dx = u.x - physics.x;
+      const dz = u.z - physics.z;
+      const d = Math.hypot(dx, dz);
+      if (d < bestPolD) {
+        bestPolD = d;
+        nearestPolOffset = { dx, dz };
+      }
+    }
+
+    const rainIntensity = weather === 'heavy-rain' ? 1 : weather === 'light-rain' ? 0.5 : 0;
+    this.engine.updateFrame({
+      spec,
+      rpm: physics.rpm,
+      turboSpool: physics.turboSpool,
+      isDrifting: physics.isDrifting,
+      driftIntensity: Math.min(1, physics.driftAngleDeg / 45),
+      nitrousActive: physics.nitrousActive,
+      heatLevel: police.heatLevel,
+      active: true,
+      rainIntensity,
+      time: elapsedSec,
+      speedKmh: physics.speedKmh,
+      surface: physics.surface,
+      nearestPoliceOffset: nearestPolOffset,
+      chopperActive: police.chopperActive,
+      hornActive: horn,
+    });
+  }
+
+  public dispose(): void {
+    this.engine.dispose();
+  }
+}

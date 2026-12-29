@@ -29,6 +29,28 @@ export interface TrafficUpdateResult {
 }
 
 /**
+ * Pure helper determining whether a civilian car on `axis` traveling in `dir`
+ * should decelerate for the current intersection signal phase.
+ */
+export function shouldStopForTrafficSignal(
+  axis: 'x' | 'z',
+  pos: number,
+  dir: 1 | -1,
+  signalPhase?: number,
+): boolean {
+  if (signalPhase === undefined) return false;
+  // Phase 0: NS green / EW red; 1: NS amber / EW red; 2: NS red / EW green; 3: NS red / EW amber
+  const hasRed = axis === 'z' ? signalPhase === 2 || signalPhase === 3 : signalPhase === 0 || signalPhase === 1;
+  if (!hasRed) return false;
+  for (let g = 0; g < ROAD_GRID_LINES.length; g++) {
+    const line = ROAD_GRID_LINES[g];
+    const distToStop = (line - pos) * dir;
+    if (distToStop > 11 && distToStop < 29) return true;
+  }
+  return false;
+}
+
+/**
  * Lane-graph civilian traffic manager with intersection yielding, emergency
  * swerving away from oncoming player vehicles, brake light indicators, and
  * near-miss bonus detection.
@@ -97,7 +119,7 @@ export class TrafficSystem {
     }
   }
 
-  public update(dt: number, player: VehiclePhysicsState, isDriving: boolean): TrafficUpdateResult {
+  public update(dt: number, player: VehiclePhysicsState, isDriving: boolean, signalPhase?: number): TrafficUpdateResult {
     let collided = false;
     let impactSpeed = 0;
     let nearMiss = false;
@@ -108,21 +130,30 @@ export class TrafficSystem {
       const tc = this.cars[i];
       if (tc.nearMissCooldown > 0) tc.nearMissCooldown -= dt;
 
-      // Intersection yielding: softly slow when approaching a crossing occupied by perpendicular traffic
       let targetSpeed = tc.baseSpeed;
       let shouldBrake = false;
-      for (let g = 0; g < ROAD_GRID_LINES.length; g++) {
-        const line = ROAD_GRID_LINES[g];
-        const distToInt = (line - tc.pos) * tc.dir;
-        if (distToInt > 8 && distToInt < 24) {
-          for (let j = 0; j < this.cars.length; j++) {
-            if (i === j) continue;
-            const other = this.cars[j];
-            if (other.axis === tc.axis) continue;
-            if (Math.hypot(other.x - tc.x, other.z - tc.z) < 22) {
-              targetSpeed = tc.baseSpeed * 0.32;
-              shouldBrake = true;
-              break;
+
+      // Obey intersection traffic signals smoothly
+      if (shouldStopForTrafficSignal(tc.axis, tc.pos, tc.dir, signalPhase)) {
+        targetSpeed = 0;
+        shouldBrake = true;
+      }
+
+      // Intersection yielding: softly slow when approaching a crossing occupied by perpendicular traffic
+      if (!shouldBrake) {
+        for (let g = 0; g < ROAD_GRID_LINES.length; g++) {
+          const line = ROAD_GRID_LINES[g];
+          const distToInt = (line - tc.pos) * tc.dir;
+          if (distToInt > 8 && distToInt < 24) {
+            for (let j = 0; j < this.cars.length; j++) {
+              if (i === j) continue;
+              const other = this.cars[j];
+              if (other.axis === tc.axis) continue;
+              if (Math.hypot(other.x - tc.x, other.z - tc.z) < 22) {
+                targetSpeed = tc.baseSpeed * 0.32;
+                shouldBrake = true;
+                break;
+              }
             }
           }
         }
@@ -168,6 +199,11 @@ export class TrafficSystem {
       tc.heading = heading;
       tc.rig.root.position.set(x, 0, z);
       tc.rig.root.rotation.y = heading;
+
+      if (tc.rig.setLod) {
+        const dPlayer = Math.hypot(player.x - x, player.z - z);
+        tc.rig.setLod(dPlayer > 175 ? 2 : dPlayer > 95 ? 1 : 0);
+      }
 
       for (const bm of tc.rig.brakeLightMats) {
         bm.emissiveIntensity = tc.braking ? 5.0 : 1.5;

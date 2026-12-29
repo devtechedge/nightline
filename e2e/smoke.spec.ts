@@ -14,15 +14,18 @@ test('title screen boots with primary actions and utility controls', async ({ pa
 });
 
 test('drive enters the Vesper City HUD', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/');
   await page.locator('[data-start="true"]').click({ timeout: 60_000 });
   await expect(page.locator('canvas').first()).toBeVisible();
-  await expect(page.getByRole('button', { name: /switch to (day|night) mode/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /switch to (dark|light|day|night) mode/i })).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test('day and night toggle updates the control label', async ({ page }) => {
   await page.goto('/');
-  const toggle = page.getByRole('button', { name: /switch to (day|night) mode/i });
+  const toggle = page.getByRole('button', { name: /switch to (dark|light|day|night) mode/i });
   await expect(toggle).toBeVisible({ timeout: 60_000 });
   const before = await toggle.getAttribute('aria-label');
   await toggle.click();
