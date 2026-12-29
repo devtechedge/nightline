@@ -126,6 +126,33 @@ export function NightlineApp() {
         useGameStore.getState().updateSettings({ muted: !s.muted });
       },
       onWebglError: (msg) => setWebglError(msg),
+      onWorldActivityBonus: (cash, label) => {
+        useGameStore.getState().recordWorldBonus(cash, label);
+      },
+      onRadioEvent: (reason, context) => {
+        if (!useGameStore.getState().save.settings.aiRadioEnabled) return;
+        fetch('/api/copilot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason, context }),
+        })
+          .then((r) => r.json())
+          .then((data: { text?: string }) => {
+            if (data.text) engineRef.current?.showExternalRadioBanner(data.text);
+          })
+          .catch(() => {});
+      },
+      onPhotoCapture: (dataUrl) => {
+        try {
+          const a = document.createElement('a');
+          a.href = dataUrl;
+          a.download = `nightline-vesper-${Date.now()}.png`;
+          a.click();
+          useGameStore.getState().showToast('Photo saved!', 'emerald');
+        } catch {
+          useGameStore.getState().showToast('Screenshot captured.', 'cyan');
+        }
+      },
     });
 
     engineRef.current = engine;
@@ -258,6 +285,25 @@ export function NightlineApp() {
             onEnterNearbyEvent={openBriefing}
             onTriggerPursuit={() => engineRef.current?.triggerPursuitDemo()}
             onTouchChange={(partial) => engineRef.current?.setTouchInput(partial)}
+            onCycleHudDensity={() => {
+              const order: Array<'minimal' | 'standard' | 'telemetry'> = ['minimal', 'standard', 'telemetry'];
+              const curr = save.settings.hudDensity ?? 'standard';
+              const next = order[(order.indexOf(curr) + 1) % order.length];
+              updateSettings({ hudDensity: next });
+              engineRef.current?.setHudDensity(next);
+            }}
+            onToggleRadio={() => {
+              const next = !(save.settings.radioEnabled ?? true);
+              updateSettings({ radioEnabled: next });
+              engineRef.current?.setRadioEnabled(next);
+            }}
+            onEnterPhotoMode={() => engineRef.current?.enterPhotoMode()}
+            onExitPhotoMode={() => engineRef.current?.exitPhotoMode()}
+            onPhotoParams={(p) => engineRef.current?.setPhotoModeParams(p)}
+            onCapturePhoto={() => engineRef.current?.capturePhotoDataUrl()}
+            onEnterReplay={() => engineRef.current?.enterReplayMode()}
+            onExitReplay={() => engineRef.current?.exitReplayMode()}
+            onReplayControl={(o) => engineRef.current?.setReplayControl(o)}
           />
         )}
 

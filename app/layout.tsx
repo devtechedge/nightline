@@ -1,27 +1,16 @@
 import type { Metadata, Viewport } from 'next';
-import { Oxanium, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import '@fontsource/oxanium/latin-500.css';
+import '@fontsource/oxanium/latin-600.css';
+import '@fontsource/oxanium/latin-700.css';
+import '@fontsource/plus-jakarta-sans/latin-400.css';
+import '@fontsource/plus-jakarta-sans/latin-500.css';
+import '@fontsource/plus-jakarta-sans/latin-600.css';
+import '@fontsource/plus-jakarta-sans/latin-700.css';
+import '@fontsource/jetbrains-mono/latin-400.css';
+import '@fontsource/jetbrains-mono/latin-500.css';
+import '@fontsource/jetbrains-mono/latin-600.css';
+import '@fontsource/jetbrains-mono/latin-700.css';
 import './globals.css';
-
-const oxanium = Oxanium({
-  subsets: ['latin'],
-  weight: ['500', '600', '700'],
-  variable: '--font-oxanium',
-  display: 'swap',
-});
-
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-jakarta',
-  display: 'swap',
-});
-
-const jetbrains = JetBrains_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-jetbrains',
-  display: 'swap',
-});
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://nightline-vesper-city.vercel.app';
 
@@ -77,7 +66,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html
       lang="en"
       data-theme="light"
-      className={`${oxanium.variable} ${jakarta.variable} ${jetbrains.variable}`}
       suppressHydrationWarning
     >
       <head>

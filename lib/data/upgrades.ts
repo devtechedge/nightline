@@ -233,3 +233,44 @@ export function computeVehicleStats(
     shiftTime,
   };
 }
+
+export interface DynoPoint {
+  rpmNorm: number; // 0..1
+  rpm: number;
+  torque: number;
+  hp: number;
+}
+
+/** Computes realistic HP & Torque dyno curves across the rev band. */
+export function computeDynoCurve(
+  spec: VehicleSpec,
+  upgrades: UpgradeLevels,
+  steps = 20,
+): { points: DynoPoint[]; peakHp: number; peakTorque: number } {
+  const stats = computeVehicleStats(spec, upgrades);
+  const idle = spec.handling.idleRpm;
+  const redline = spec.handling.redlineRpm * (1 + upgrades.ecu * 0.025);
+  const baseNm = stats.effectiveTorque * 14.2 * stats.effectiveTurbo;
+
+  const points: DynoPoint[] = [];
+  let peakHp = 0;
+  let peakTorque = 0;
+
+  for (let i = 0; i <= steps; i++) {
+    const x = i / steps;
+    const rpm = Math.round(idle + x * (redline - idle));
+    let shape: number;
+    if (x < 0.25) shape = 0.7 + (x / 0.25) * 0.24;
+    else if (x < 0.76) shape = 0.94 + Math.sin(((x - 0.25) / 0.51) * Math.PI) * 0.14;
+    else shape = Math.max(0.68, 1.04 - (x - 0.76) * 1.15);
+
+    const torque = Math.round(baseNm * shape);
+    const hp = Math.round((torque * rpm) / 7127);
+    if (torque > peakTorque) peakTorque = torque;
+    if (hp > peakHp) peakHp = hp;
+    points.push({ rpmNorm: x, rpm, torque, hp });
+  }
+
+  return { points, peakHp, peakTorque };
+}
+

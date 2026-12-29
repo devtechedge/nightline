@@ -106,6 +106,7 @@ export function stepAiRacer(
   difficulty: DifficultyLevel,
   peers?: AiRacerState[],
   startPos?: Vector2,
+  rubberBanding = true,
 ): void {
   if (racer.finished || checkpoints.length === 0) {
     racer.vx *= Math.exp(-3.2 * dt);
@@ -213,15 +214,17 @@ export function stepAiRacer(
   // Also slow down if heading isn't lined up with the road yet
   const alignFactor = Math.max(0.45, 1 - Math.min(0.55, Math.abs(deltaAngle) * 0.52));
 
-  // Modest competitive rubber-banding (+/- 10%, never teleports)
+  // Modest competitive rubber-banding (+/- 10%, toggleable in settings)
   const aiProgress = (racer.lap - 1) * checkpoints.length + racer.checkpointIndex - distToCp * 0.002;
   const progressDiff = playerProgressScore - aiProgress;
-  const rubberBand = Math.max(0.9, Math.min(1.1, 1 + progressDiff * 0.035));
+  const rubberBand = rubberBanding ? Math.max(0.9, Math.min(1.1, 1 + progressDiff * 0.035)) : 1.0;
 
   const diffMult = difficulty === 'apex' ? 1.06 : difficulty === 'rookie' ? 0.78 : 0.92;
+  const personalityMult =
+    racer.personality === 'speed' ? 1.045 : racer.personality === 'drift' ? 0.98 : racer.personality === 'technical' ? 1.02 : 1.0;
   const straightSpeedMs = Math.min(
     88,
-    (racer.maxSpeedKmh * racer.skill * diffMult * rubberBand * (racer.personality === 'speed' ? 1.04 : 1.0)) / 3.6,
+    (racer.maxSpeedKmh * racer.skill * diffMult * rubberBand * personalityMult) / 3.6,
   );
   const targetSpeedMs = Math.max(10, straightSpeedMs * targetSpeedFactor * alignFactor);
 

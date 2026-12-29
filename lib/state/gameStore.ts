@@ -54,6 +54,7 @@ interface GameStoreState {
   recordPursuitEscape: (bonusCash: number) => void;
   recordFreeRoamBust: (penaltyCash: number) => void;
   recordDistance: (deltaKm: number, topSpeed: number) => void;
+  recordWorldBonus: (cash: number, label: string) => void;
   resetSave: () => void;
   exportSave: () => string;
   importSave: (json: string) => { ok: boolean; error?: string };
@@ -364,6 +365,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
       };
     });
+  },
+
+  recordWorldBonus: (cash, label) => {
+    const cleanCash = Math.max(0, Math.round(cash));
+    if (cleanCash <= 0) return;
+    updateAndPersist(set, (s) => ({
+      ...s,
+      cash: s.cash + cleanCash,
+      reputation: s.reputation + Math.max(5, Math.round(cleanCash / 120)),
+      stats: { ...s.stats, totalCashEarned: s.stats.totalCashEarned + cleanCash },
+    }));
+    get().showToast(`${label} · +$${cleanCash.toLocaleString()}`, 'emerald');
   },
 
   resetSave: () => {

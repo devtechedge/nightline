@@ -5,6 +5,7 @@ import { ArrowLeft, ChevronDown, ChevronUp, Plus, Trash2, ArrowUp, ArrowDown } f
 import { useGameStore } from '@/lib/state/gameStore';
 import { VEHICLES, getVehicleSpec } from '@/lib/data/vehicles';
 import {
+  computeDynoCurve,
   computeVehicleStats,
   DEFAULT_UPGRADES,
   getUpgradeCost,
@@ -45,6 +46,11 @@ export function GarageScreen({ onExit, onPreviewChange }: GarageScreenProps) {
   const owned = save.ownedVehicles[inspectId];
   const stats = useMemo(
     () => computeVehicleStats(spec, owned ? owned.upgrades : DEFAULT_UPGRADES),
+    [spec, owned],
+  );
+  const stockDyno = useMemo(() => computeDynoCurve(spec, DEFAULT_UPGRADES, 18), [spec]);
+  const currentDyno = useMemo(
+    () => computeDynoCurve(spec, owned ? owned.upgrades : DEFAULT_UPGRADES, 18),
     [spec, owned],
   );
 
@@ -524,51 +530,108 @@ export function GarageScreen({ onExit, onPreviewChange }: GarageScreenProps) {
             )}
 
             {/* PERFORMANCE UPGRADES TAB */}
-            {tab === 'performance' && owned && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto nl-scroll pr-1">
-                {UPGRADE_SLOTS.map((u) => {
-                  const lvl = owned.upgrades[u.slot];
-                  const cost = getUpgradeCost(u.slot, lvl);
-                  const maxed = lvl >= 3;
-                  const canAfford = save.cash >= cost;
-                  return (
-                    <div
-                      key={u.slot}
-                      className="rounded p-2.5 bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-white truncate">{u.label}</div>
-                        <div className="text-[10px] text-slate-400">
-                          {u.tierNames[lvl]} · {u.statFocus}
-                        </div>
-                        <div className="flex gap-1 mt-1">
-                          {[1, 2, 3].map((pip) => (
-                            <span
-                              key={pip}
-                              className={`h-1 w-5 rounded-sm ${pip <= lvl ? 'bg-cyan-400' : 'bg-slate-700'}`}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={maxed || !canAfford}
-                        onClick={() => upgradeVehicle(inspectId, u.slot)}
-                        className={`shrink-0 px-2.5 py-1.5 rounded text-[10px] font-semibold font-mono-num cursor-pointer ${
-                          maxed
-                            ? 'bg-emerald-500/20 text-emerald-300 cursor-default'
-                            : canAfford
-                              ? 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'
-                              : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                        }`}
-                      >
-                        {maxed ? 'MAX' : `$${cost.toLocaleString()}`}
-                      </button>
+            {tab === 'performance' && owned && (() => {
+              const chartW = 260;
+              const chartH = 122;
+              const padL = 8;
+              const padR = 8;
+              const padT = 12;
+              const padB = 18;
+              const maxVal = Math.max(
+                100,
+                currentDyno.peakHp,
+                currentDyno.peakTorque,
+                stockDyno.peakHp,
+                stockDyno.peakTorque,
+              ) * 1.12;
+              const toPath = (pts: typeof stockDyno.points, key: 'hp' | 'torque') =>
+                pts
+                  .map((p, idx) => {
+                    const x = padL + p.rpmNorm * (chartW - padL - padR);
+                    const y = chartH - padB - (p[key] / maxVal) * (chartH - padT - padB);
+                    return `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+                  })
+                  .join(' ');
+              return (
+                <div className="flex flex-col lg:flex-row gap-3">
+                  <div className="shrink-0 lg:w-[276px] rounded bg-slate-900/80 border border-slate-800 p-2.5 flex flex-col justify-between">
+                    <div className="flex items-center justify-between text-[10px] font-mono-num">
+                      <span className="font-bold tracking-wider text-slate-300">DYNO SHEET</span>
+                      <span className="text-cyan-300 font-bold">{currentDyno.peakHp} HP</span>
+                      <span className="text-amber-300 font-bold">{currentDyno.peakTorque} Nm</span>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                    <svg width={chartW} height={chartH} viewBox={`0 0 ${chartW} ${chartH}`} className="w-full h-auto mt-1" aria-label="Horsepower and Torque Dyno Curve">
+                      {[0.25, 0.5, 0.75].map((g) => {
+                        const y = chartH - padB - g * (chartH - padT - padB);
+                        return (
+                          <line key={g} x1={padL} y1={y} x2={chartW - padR} y2={y} stroke="rgba(148,163,184,0.16)" strokeWidth="1" />
+                        );
+                      })}
+                      <path d={toPath(stockDyno.points, 'hp')} fill="none" stroke="rgba(148,163,184,0.55)" strokeWidth="1.4" strokeDasharray="3 3" />
+                      <path d={toPath(stockDyno.points, 'torque')} fill="none" stroke="rgba(251,191,36,0.35)" strokeWidth="1.2" strokeDasharray="3 3" />
+                      <path d={toPath(currentDyno.points, 'torque')} fill="none" stroke="#f59e0b" strokeWidth="2" />
+                      <path d={toPath(currentDyno.points, 'hp')} fill="none" stroke="#22d3ee" strokeWidth="2.2" />
+                      <text x={padL} y={chartH - 4} fill="#94a3b8" fontSize="9">
+                        {Math.round(spec.handling.idleRpm / 1000)}k
+                      </text>
+                      <text x={chartW - padR} y={chartH - 4} textAnchor="end" fill="#94a3b8" fontSize="9">
+                        {(spec.handling.redlineRpm / 1000).toFixed(1)}k RPM
+                      </text>
+                    </svg>
+                    <div className="flex items-center justify-between text-[9px] font-mono-num text-slate-400">
+                      <span>Dashed: Stock ({stockDyno.peakHp} HP)</span>
+                      <span className="text-emerald-300">
+                        {currentDyno.peakHp - stockDyno.peakHp >= 0 ? '+' : ''}
+                        {currentDyno.peakHp - stockDyno.peakHp} HP
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto nl-scroll pr-1">
+                    {UPGRADE_SLOTS.map((u) => {
+                      const lvl = owned.upgrades[u.slot];
+                      const cost = getUpgradeCost(u.slot, lvl);
+                      const maxed = lvl >= 3;
+                      const canAfford = save.cash >= cost;
+                      return (
+                        <div
+                          key={u.slot}
+                          className="rounded p-2.5 bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-white truncate">{u.label}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {u.tierNames[lvl]} · {u.statFocus}
+                            </div>
+                            <div className="flex gap-1 mt-1">
+                              {[1, 2, 3].map((pip) => (
+                                <span
+                                  key={pip}
+                                  className={`h-1 w-5 rounded-sm ${pip <= lvl ? 'bg-cyan-400' : 'bg-slate-700'}`}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={maxed || !canAfford}
+                            onClick={() => upgradeVehicle(inspectId, u.slot)}
+                            className={`shrink-0 px-2.5 py-1.5 rounded text-[10px] font-semibold font-mono-num cursor-pointer ${
+                              maxed
+                                ? 'bg-emerald-500/20 text-emerald-300 cursor-default'
+                                : canAfford
+                                  ? 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'
+                                  : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                            }`}
+                          >
+                            {maxed ? 'MAX' : `$${cost.toLocaleString()}`}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             {(tab === 'visual' || tab === 'vinyl' || tab === 'performance') && !owned && (
               <div className="text-xs text-amber-300 py-3">

@@ -6,7 +6,8 @@ import {
   VehicleSpec,
   WeatherMode,
 } from '@/lib/game/types';
-import { getGroundHeight, getRoadFrictionMultiplier, WORLD_HALF_SIZE } from '@/lib/data/districts';
+import { getGroundHeight, getSurfaceAt, WORLD_HALF_SIZE } from '@/lib/data/districts';
+import type { SpatialHashGrid } from '@/lib/game/spatialHash';
 
 export interface ColliderAABB {
   minX: number;
@@ -58,7 +59,49 @@ export function createInitialPhysicsState(
     braking: false,
     burnout: false,
     distanceTraveledM: 0,
+    surface: 'dry-asphalt',
+    drafting: 0,
+    wheelieAngle: 0,
+    bikeLean: 0,
+    latG: 0,
+    longG: 0,
+    slipAngleDeg: 0,
+    tirePunctureTimer: 0,
+    spinTorque: 0,
+    lastImpactIntensity: 0,
+    shiftLight: false,
+    reversing: false,
   };
+}
+
+/**
+ * Computes slipstream / drafting factor (0..1) when following closely behind
+ * a lead vehicle along its forward axis.
+ */
+export function computeDraftFactor(
+  playerX: number,
+  playerZ: number,
+  playerHeading: number,
+  playerSpeedMs: number,
+  leadPositions: readonly { x: number; z: number }[],
+): number {
+  if (playerSpeedMs < 18 || leadPositions.length === 0) return 0;
+  const fwdX = -Math.sin(playerHeading);
+  const fwdZ = -Math.cos(playerHeading);
+  let best = 0;
+  for (let i = 0; i < leadPositions.length; i++) {
+    const dx = leadPositions[i].x - playerX;
+    const dz = leadPositions[i].z - playerZ;
+    const ahead = dx * fwdX + dz * fwdZ;
+    if (ahead < 4.5 || ahead > 34) continue;
+    const lateral = Math.abs(dx * fwdZ - dz * fwdX);
+    if (lateral > 2.8) continue;
+    const distFactor = 1 - Math.abs(ahead - 14) / 22;
+    const latFactor = 1 - lateral / 2.8;
+    const strength = Math.max(0, Math.min(1, distFactor * latFactor * 1.15));
+    if (strength > best) best = strength;
+  }
+  return best;
 }
 
 function getTorqueCurve(rpmNorm: number): number {
@@ -77,7 +120,9 @@ export interface PhysicsStepOptions {
   weather: WeatherMode;
   manualTransmission: boolean;
   colliders?: ColliderAABB[];
+  colliderGrid?: SpatialHashGrid<ColliderAABB>;
   disableMovement?: boolean;
+  draftFactor?: number;
 }
 
 export interface PhysicsStepResult {
@@ -145,11 +190,22 @@ export function stepVehiclePhysics(
   const absSpeed = Math.hypot(state.vx, state.vz);
   const absFwd = Math.abs(forwardSpeed);
 
-  // Road friction & tire temperature curve (peak grip around 0.65)
-  const surfaceFriction = getRoadFrictionMultiplier(state.x, state.z, weather);
-  const tempPenalty = 1 - Math.abs(state.tireTemp - 0.65) * 0.12;
+  // Spike strip puncture timer recovery
+  state.tirePunctureTimer = Math.max(0, (state.tirePunctureTimer ?? 0) - dt);
+  const punctureMult = (state.tirePunctureTimer ?? 0) > 0 ? 0.52 : 1.0;
+
+  // Slipstream drafting bonus
+  const draft = Math.max(0, Math.min(1, opts.draftFactor ?? 0));
+  state.drafting = draft;
+
+  // Multi-surface friction, drag, and tire temperature curve (peak grip around 0.65)
+  const surf = getSurfaceAt(state.x, state.z, weather);
+  state.surface = surf.type;
+  const tempPenalty = 1 - Math.abs(state.tireTemp - 0.65) * 0.14;
   const damageFactor = 1 - state.damage * 0.22;
-  const effectiveGrip = stats.effectiveGrip * surfaceFriction * tempPenalty;
+  // Physical weight transfer shifts available grip slightly under dive/squat/roll
+  const loadTransferPenalty = Math.max(0.86, 1 - Math.abs(state.suspensionRoll) * 0.55 - Math.abs(state.suspensionPitch) * 0.45);
+  const effectiveGrip = stats.effectiveGrip * surf.friction * tempPenalty * punctureMult * loadTransferPenalty;
 
   // Automatic transmission shifting
   if (!manualTransmission && state.shiftCooldown <= 0) {
@@ -183,9 +239,9 @@ export function stepVehiclePhysics(
     const drainRate = (1 / Math.max(2.6, stats.effectiveNitrousCap / 24)) * dt;
     state.nitrous = Math.max(0, state.nitrous - drainRate);
   } else {
-    // Passive regen scales with drifting and high speed
-    const regen = (state.isDrifting ? 0.085 : 0.022) * dt;
-    state.nitrous = Math.min(1, state.nitrous + regen);
+    // Passive regen scales with drifting, drafting slipstream, and high speed
+    const regen = (state.isDrifting ? 0.09 : 0.022) + draft * 0.075;
+    state.nitrous = Math.min(1, state.nitrous + regen * dt);
   }
 
   // Turbo spool builds under throttle
@@ -224,12 +280,22 @@ export function stepVehiclePhysics(
       // Braking while reversing
       accelFwd += 36 * stats.effectiveBrake * input.throttle;
     } else {
-      const gearBonus = state.gear === 1 ? 1.52 : state.gear === 2 ? 1.18 : 1.0;
+      const gearBonus = state.gear === 1 ? 1.54 : state.gear === 2 ? 1.2 : 1.0;
+      const draftBoost = 1 + draft * 0.14;
       const topSpeedTaper = state.nitrousActive
-        ? 1 - Math.max(0, (absFwd - maxSpeedMs * 1.15) / 28)
-        : 1 - Math.max(0, (absFwd - maxSpeedMs * 0.9) / Math.max(8, maxSpeedMs * 0.22));
+        ? 1 - Math.max(0, (absFwd - maxSpeedMs * 1.16) / 28)
+        : 1 - Math.max(0, (absFwd - maxSpeedMs * (0.9 + draft * 0.06)) / Math.max(8, maxSpeedMs * 0.22));
       accelFwd +=
-        peakAccel * torqueFactor * turboMult * shiftCut * nitrousMult * gearBonus * input.throttle * Math.max(0.08, topSpeedTaper);
+        peakAccel *
+        torqueFactor *
+        turboMult *
+        shiftCut *
+        nitrousMult *
+        draftBoost *
+        punctureMult *
+        gearBonus *
+        input.throttle *
+        Math.max(0.08, topSpeedTaper);
     }
   }
 
@@ -237,46 +303,56 @@ export function stepVehiclePhysics(
   if (input.brake > 0.02) {
     if (forwardSpeed > 1.5) {
       state.braking = true;
-      accelFwd -= 34 * stats.effectiveBrake * surfaceFriction * input.brake;
+      const brakeSurface = surf.friction * (surf.type === 'puddle' ? 0.85 : 1.0);
+      accelFwd -= 34 * stats.effectiveBrake * brakeSurface * input.brake;
     } else {
       reversing = true;
       const revTaper = 1 - Math.max(0, (Math.abs(forwardSpeed) - 16) / 6);
       accelFwd -= 16 * input.brake * Math.max(0, revTaper);
     }
   }
+  state.reversing = reversing || state.gear === -1;
 
   // Handbrake longitudinal drag
   if (input.handbrake && absFwd > 1.5) {
-    accelFwd -= Math.sign(forwardSpeed) * 14 * surfaceFriction;
+    accelFwd -= Math.sign(forwardSpeed) * 14 * surf.friction;
   }
 
-  // Aerodynamic drag + rolling resistance
-  const aeroDecel = stats.effectiveDrag * 0.0021 * forwardSpeed * Math.abs(forwardSpeed);
-  const rollingRes = (input.throttle < 0.05 && !reversing ? 4.8 : 1.2) * Math.sign(forwardSpeed) * Math.min(1, absFwd);
+  // Aerodynamic drag (reduced in slipstream!) + multi-surface rolling resistance
+  const aeroDragMult = 1 - draft * 0.28;
+  const aeroDecel = stats.effectiveDrag * aeroDragMult * 0.0021 * forwardSpeed * Math.abs(forwardSpeed);
+  const rollingRes =
+    (input.throttle < 0.05 && !reversing ? 4.8 : 1.2) * surf.drag * Math.sign(forwardSpeed) * Math.min(1, absFwd);
   accelFwd -= aeroDecel + rollingRes;
 
-  // Steering response depends on speed (gentle at rest, responsive mid-speed, controlled at top speed)
+  // Steering response depends on speed + gentle countersteer assist during slides
   const steerSpeedFactor = Math.max(0.42, 1 - (absFwd / Math.max(40, maxSpeedMs)) * 0.48);
-  const maxSteerAngle = spec.geometry.isBike ? 0.52 : 0.46;
-  const targetSteer = input.steer * maxSteerAngle * steerSpeedFactor;
-  state.steerAngle += (targetSteer - state.steerAngle) * Math.min(1, dt * (input.steer !== 0 ? 11 : 14));
+  const maxSteerAngle = spec.geometry.isBike ? 0.54 : 0.46;
+  const counterAssist =
+    absFwd > 14 && Math.abs(lateralSpeed) > 3.2 && input.steer === 0
+      ? Math.max(-0.22, Math.min(0.22, -lateralSpeed * 0.022))
+      : 0;
+  const targetSteer = (input.steer + counterAssist) * maxSteerAngle * steerSpeedFactor;
+  state.steerAngle += (targetSteer - state.steerAngle) * Math.min(1, dt * (input.steer !== 0 ? 11.5 : 14));
 
-  // Handbrake and lateral grip / drift dynamics
+  // Handbrake and lateral grip / drift dynamics (hydroplaning in puddles!)
   const speedRatioForTurn = Math.min(1, absFwd / 9);
   const directionSign = forwardSpeed >= -0.4 ? 1 : -1;
   const isSlipping =
     (input.handbrake && absFwd > 6) ||
     (Math.abs(lateralSpeed) > 2.4 && absFwd > 9) ||
-    (Math.abs(input.steer) > 0.6 && absFwd > 16 && weather === 'heavy-rain');
+    (Math.abs(input.steer) > 0.55 && absFwd > 16 && (weather === 'heavy-rain' || surf.type === 'puddle'));
 
-  const yawScale = spec.geometry.isBike ? 2.65 : 2.25;
+  const yawScale = spec.geometry.isBike ? 2.82 : 2.28;
   const driftYawBonus = input.handbrake ? 1.55 : isSlipping ? 1.22 + h.oversteerBias * 0.45 : 1.0;
   const targetAngVel =
     input.steer * yawScale * steerSpeedFactor * driftYawBonus * speedRatioForTurn * directionSign;
 
-  const yawResp = isSlipping ? 6.5 : 11.0;
+  // Decay collision spin torque naturally
+  state.spinTorque = (state.spinTorque ?? 0) * Math.exp(-5.5 * dt);
+  const yawResp = isSlipping ? 6.5 : 11.2;
   state.angularVel += (targetAngVel - state.angularVel) * Math.min(1, dt * yawResp);
-  state.heading += state.angularVel * dt;
+  state.heading += (state.angularVel + (state.spinTorque ?? 0)) * dt;
 
   // Transform velocity into new heading basis
   const nFwdX = -Math.sin(state.heading);
@@ -340,11 +416,14 @@ export function stepVehiclePhysics(
     collided = true;
   }
 
-  // Building & barrier AABB collisions
-  const radius = spec.geometry.isBike ? 0.7 : Math.max(1.15, spec.geometry.width * 0.62);
-  if (opts.colliders && opts.colliders.length > 0) {
-    for (let i = 0; i < opts.colliders.length; i++) {
-      const box = opts.colliders[i];
+  // Building & barrier AABB collisions (O(1) spatial hash grid when available)
+  const radius = spec.geometry.isBike ? 0.58 : Math.max(1.15, spec.geometry.width * 0.62);
+  const candidates = opts.colliderGrid
+    ? opts.colliderGrid.query(state.x, state.z, radius + 2.5)
+    : opts.colliders ?? [];
+  if (candidates.length > 0) {
+    for (let i = 0; i < candidates.length; i++) {
+      const box = candidates[i];
       const closestX = Math.max(box.minX, Math.min(state.x, box.maxX));
       const closestZ = Math.max(box.minZ, Math.min(state.z, box.maxZ));
       const dx = state.x - closestX;
@@ -360,7 +439,6 @@ export function stepVehiclePhysics(
           nz = dz / dist;
           pen = radius - dist;
         } else {
-          // Inside box fallback: push out along nearest axis
           const dl = Math.abs(state.x - box.minX);
           const dr = Math.abs(box.maxX - state.x);
           const dtz = Math.abs(state.z - box.minZ);
@@ -389,9 +467,11 @@ export function stepVehiclePhysics(
           impactSpeed = Math.max(impactSpeed, hitSpeed);
           state.vx -= 1.38 * vn * nx;
           state.vz -= 1.38 * vn * nz;
-          // Tangential scraping damping
           state.vx *= 0.88;
           state.vz *= 0.88;
+          // Velocity-dependent glancing spin torque
+          const cross = nFwdX * nz - nFwdZ * nx;
+          state.spinTorque = Math.max(-2.8, Math.min(2.8, (state.spinTorque ?? 0) + cross * Math.min(1.8, hitSpeed * 0.08)));
           collided = true;
           if (hitSpeed > 8) {
             state.damage = Math.min(1, state.damage + (hitSpeed - 8) * 0.006);
@@ -400,6 +480,7 @@ export function stepVehiclePhysics(
       }
     }
   }
+  state.lastImpactIntensity = collided ? Math.min(1, impactSpeed / 30) : (state.lastImpactIntensity ?? 0) * Math.exp(-6 * dt);
 
   // Ground contact & vertical suspension / jumping
   const groundY = getGroundHeight(state.x, state.z);
@@ -439,14 +520,14 @@ export function stepVehiclePhysics(
   state.isDrifting = currentlyDrifting;
 
   if (currentlyDrifting) {
-    const ptsPerSec = state.speedKmh * 11 * (state.driftAngleDeg / 26);
+    const ptsPerSec = state.speedKmh * 11.5 * (state.driftAngleDeg / 26);
     state.driftScoreCurrent += ptsPerSec * dt;
     state.driftDistanceM += distStep;
-    state.driftChainTimer = 2.6;
-    state.driftMultiplier = Math.min(5, 1 + Math.floor(state.driftScoreCurrent / 2200));
-    state.tireTemp = Math.min(1, state.tireTemp + dt * 0.14);
+    state.driftChainTimer = 2.8;
+    state.driftMultiplier = Math.min(6, 1 + Math.floor(state.driftScoreCurrent / 2100));
+    state.tireTemp = Math.min(1, state.tireTemp + dt * 0.14 * surf.tempRate);
   } else {
-    state.tireTemp += (0.58 - state.tireTemp) * Math.min(1, dt * 0.35);
+    state.tireTemp += (0.58 * surf.tempRate - state.tireTemp) * Math.min(1, dt * 0.35);
     if (state.driftChainTimer > 0) {
       state.driftChainTimer -= dt;
       if (state.driftChainTimer <= 0) {
@@ -459,11 +540,31 @@ export function stepVehiclePhysics(
     }
   }
 
-  // Body roll & pitch for visual suspension articulation
-  const targetRoll = Math.max(-0.14, Math.min(0.14, -nextLat * 0.011 - input.steer * (state.speedKmh / 240) * 0.06));
-  const targetPitch = Math.max(-0.08, Math.min(0.08, accelFwd * 0.0024));
+  // Body roll, pitch, motorcycle counter-lean & launch/NOS wheelie
+  const targetRoll = Math.max(-0.145, Math.min(0.145, -nextLat * 0.0115 - input.steer * (state.speedKmh / 240) * 0.065));
+  const targetPitch = Math.max(-0.085, Math.min(0.085, accelFwd * 0.0026));
   state.suspensionRoll += (targetRoll - state.suspensionRoll) * Math.min(1, dt * 9);
   state.suspensionPitch += (targetPitch - state.suspensionPitch) * Math.min(1, dt * 8);
+
+  if (spec.geometry.isBike) {
+    const targetLean = Math.max(-0.56, Math.min(0.56, state.steerAngle * (0.45 + Math.min(0.85, state.speedKmh / 140)) + state.angularVel * 0.12));
+    state.bikeLean = (state.bikeLean ?? 0) + (targetLean - (state.bikeLean ?? 0)) * Math.min(1, dt * 10);
+    const wantsWheelie = state.grounded && input.throttle > 0.7 && (state.nitrousActive || (state.gear <= 2 && state.speedKmh < 120 && accelFwd > 14));
+    const targetWheelie = wantsWheelie ? (state.nitrousActive ? 0.24 : 0.16) : 0;
+    state.wheelieAngle = (state.wheelieAngle ?? 0) + (targetWheelie - (state.wheelieAngle ?? 0)) * Math.min(1, dt * 6.5);
+  } else {
+    state.bikeLean = 0;
+    state.wheelieAngle = 0;
+  }
+
+  // Live telemetry values for HUD
+  const rawLongG = accelFwd / 9.81;
+  const rawLatG = (-nextLat * Math.abs(state.angularVel)) / 9.81;
+  state.longG = Math.max(-2.5, Math.min(2.5, (state.longG ?? 0) + (rawLongG - (state.longG ?? 0)) * Math.min(1, dt * 10)));
+  state.latG = Math.max(-2.5, Math.min(2.5, (state.latG ?? 0) + (rawLatG - (state.latG ?? 0)) * Math.min(1, dt * 10)));
+  state.slipAngleDeg = state.driftAngleDeg;
+  state.shiftLight = state.rpm / Math.max(1, h.redlineRpm) > 0.89 && state.gear >= 1 && state.gear < maxGears;
+
   state.wheelSpin += (nextFwd / Math.max(0.25, spec.geometry.wheelRadius)) * dt;
   state.burnout = input.throttle > 0.7 && state.speedKmh < 18;
 

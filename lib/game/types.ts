@@ -68,6 +68,19 @@ export type PoliceState =
 
 export type CameraMode = 'chase' | 'close-chase' | 'hood' | 'cockpit' | 'bumper' | 'replay';
 
+export type SurfaceType =
+  | 'dry-asphalt'
+  | 'wet-tarmac'
+  | 'puddle'
+  | 'gravel'
+  | 'steel-grating'
+  | 'airport-concrete'
+  | 'rumble-strip';
+
+export type HudDensity = 'minimal' | 'standard' | 'telemetry';
+
+export type PhotoLut = 'none' | 'cinema' | 'cyber' | 'golden' | 'mono';
+
 export type PaintFinish = 'gloss' | 'metallic' | 'pearlescent' | 'matte';
 
 export interface UpgradeLevels {
@@ -297,6 +310,10 @@ export interface InputState {
   pause: boolean;
   interact: boolean;
   muteToggle: boolean;
+  horn?: boolean;
+  flashLights?: boolean;
+  photoMode?: boolean;
+  radioToggle?: boolean;
 }
 
 export interface VehiclePhysicsState {
@@ -335,11 +352,23 @@ export interface VehiclePhysicsState {
   braking: boolean;
   burnout: boolean;
   distanceTraveledM: number;
+  surface?: SurfaceType;
+  drafting?: number; // 0..1 slipstream strength
+  wheelieAngle?: number; // radians for motorcycle launch/NOS wheelie
+  bikeLean?: number; // radians counter-lean for motorcycle
+  latG?: number;
+  longG?: number;
+  slipAngleDeg?: number;
+  tirePunctureTimer?: number; // >0 after hitting spike strip
+  spinTorque?: number;
+  lastImpactIntensity?: number;
+  shiftLight?: boolean;
+  reversing?: boolean;
 }
 
 export interface PoliceUnitState {
   id: string;
-  archetype: 'interceptor' | 'enforcer' | 'phantom';
+  archetype: 'interceptor' | 'enforcer' | 'phantom' | 'chopper';
   x: number;
   z: number;
   vx: number;
@@ -350,6 +379,28 @@ export interface PoliceUnitState {
   losTimer: number;
   ramCooldown: number;
   sirenPhase: number;
+  disabledTimer?: number;
+  pitCooldown?: number;
+}
+
+export interface SpikeStripState {
+  id: string;
+  x: number;
+  z: number;
+  heading: number;
+  width: number;
+  active: boolean;
+  triggered: boolean;
+  ttl: number;
+}
+
+export interface PursuitBreakerState {
+  id: string;
+  x: number;
+  z: number;
+  blastRadius: number;
+  collapsed: boolean;
+  respawnTimer: number;
 }
 
 export interface PoliceSystemState {
@@ -368,6 +419,11 @@ export interface PoliceSystemState {
   units: PoliceUnitState[];
   escapesCount: number;
   bustsCount: number;
+  chopperActive?: boolean;
+  chopperX?: number;
+  chopperZ?: number;
+  chopperHeading?: number;
+  spikeStrips?: SpikeStripState[];
 }
 
 export interface DragState {
@@ -418,10 +474,66 @@ export interface RaceResultSnapshot {
   notes: string[];
 }
 
+export interface ReplayFrame {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  pitch: number;
+  roll: number;
+  steer: number;
+  speedKmh: number;
+  nitrousActive: boolean;
+  braking: boolean;
+  wheelSpin: number;
+  bikeLean: number;
+  wheelieAngle: number;
+}
+
+export interface GhostFrame {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+}
+
+export interface ReplayHudState {
+  active: boolean;
+  playing: boolean;
+  speed: 0.25 | 0.5 | 1 | 2;
+  progress: number; // 0..1
+  durationSec: number;
+  currentSec: number;
+  frameCount: number;
+  cameraPreset: CameraMode;
+}
+
+export interface PhotoModeState {
+  active: boolean;
+  fov: number;
+  dofBlur: number; // 0..10 px
+  lut: PhotoLut;
+  hideHud: boolean;
+}
+
 export interface MinimapBlip {
   x: number;
   z: number;
-  type: 'event' | 'police' | 'rival' | 'checkpoint' | 'extraction' | 'lockup' | 'traffic';
+  type:
+    | 'event'
+    | 'police'
+    | 'rival'
+    | 'checkpoint'
+    | 'extraction'
+    | 'lockup'
+    | 'traffic'
+    | 'breaker'
+    | 'trap'
+    | 'repair'
+    | 'chopper'
+    | 'spike';
   color: string;
   active?: boolean;
 }
@@ -476,6 +588,24 @@ export interface HudSnapshot {
   checkpointPath: Vector2[];
   speedTrapPeak: number;
   speedTrapTarget: number;
+  surface?: SurfaceType;
+  drafting?: number;
+  latG?: number;
+  longG?: number;
+  slipAngleDeg?: number;
+  tirePuncture?: boolean;
+  shiftLight?: boolean;
+  nearMissCount?: number;
+  activityCallout?: string | null;
+  radioBanner?: string | null;
+  chopperActive?: boolean;
+  spikeStripWarning?: boolean;
+  ghostDeltaMs?: number | null;
+  repairFlash?: boolean;
+  outrunTargetName?: string | null;
+  replayState?: ReplayHudState | null;
+  photoMode?: PhotoModeState | null;
+  hudDensity?: HudDensity;
 }
 
 export interface GameSettings {
@@ -493,6 +623,10 @@ export interface GameSettings {
   showDevDiagnostics: boolean;
   mobileControlsMode: 'auto' | 'on' | 'off';
   cameraShakeScale: number;
+  hudDensity?: HudDensity;
+  rubberBanding?: boolean;
+  radioEnabled?: boolean;
+  aiRadioEnabled?: boolean;
   keyBindings: Record<
     'throttle' | 'brake' | 'left' | 'right' | 'handbrake' | 'nitrous' | 'camera' | 'reset',
     string

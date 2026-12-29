@@ -19,6 +19,10 @@ export const DEFAULT_SETTINGS: GameSettings = {
   showDevDiagnostics: false,
   mobileControlsMode: 'auto',
   cameraShakeScale: 1.0,
+  hudDensity: 'standard',
+  rubberBanding: true,
+  radioEnabled: true,
+  aiRadioEnabled: false,
   keyBindings: {
     throttle: 'KeyW',
     brake: 'KeyS',

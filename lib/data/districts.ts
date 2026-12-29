@@ -184,3 +184,223 @@ export function getRoadSegments(): RoadSegment[] {
   }
   return segs;
 }
+
+export interface SurfaceInfo {
+  type: import('@/lib/game/types').SurfaceType;
+  friction: number;
+  drag: number;
+  tempRate: number;
+  roughness: number;
+}
+
+/** Deterministic low-frequency puddle mask along road asphalt (0..1). */
+export function getRoadPuddleFactor(x: number, z: number): number {
+  const n1 = Math.sin(x * 0.043 + z * 0.031) * 0.5 + 0.5;
+  const n2 = Math.cos(x * 0.027 - z * 0.052 + 1.3) * 0.5 + 0.5;
+  const n3 = Math.sin((x + z) * 0.017) * 0.5 + 0.5;
+  const raw = n1 * 0.45 + n2 * 0.35 + n3 * 0.2;
+  return raw > 0.64 ? Math.min(1, (raw - 0.64) / 0.28) : 0;
+}
+
+/** Returns exact physical & visual surface properties at world coordinates. */
+export function getSurfaceAt(
+  x: number,
+  z: number,
+  weather: 'clear-night' | 'light-rain' | 'heavy-rain' | 'sunset' | 'day',
+): SurfaceInfo {
+  const half = ROAD_WIDTH / 2;
+  let distToRoadEdge = Infinity;
+  for (const line of ROAD_GRID_LINES) {
+    distToRoadEdge = Math.min(distToRoadEdge, Math.abs(Math.abs(x - line) - half), Math.abs(Math.abs(z - line) - half));
+  }
+  const onAsphalt = isOnRoad(x, z, 0);
+  const onRumble = !onAsphalt && isOnRoad(x, z, 1.4) && distToRoadEdge < 1.45;
+  const district = getDistrictAt(x, z);
+  const isWetWeather = weather === 'light-rain' || weather === 'heavy-rain';
+  const weatherGrip =
+    weather === 'heavy-rain' ? 0.76 : weather === 'light-rain' ? 0.87 : weather === 'clear-night' ? 0.96 : 1.0;
+
+  if (onRumble) {
+    return {
+      type: 'rumble-strip',
+      friction: 0.88 * weatherGrip,
+      drag: 1.15,
+      tempRate: 1.15,
+      roughness: 0.82,
+    };
+  }
+
+  if (!onAsphalt) {
+    return {
+      type: 'gravel',
+      friction: 0.72 * (isWetWeather ? 0.88 : 1.0),
+      drag: 1.48,
+      tempRate: 0.65,
+      roughness: 0.96,
+    };
+  }
+
+  // Harbor steel dock decking
+  if (district.id === 'harbor' && (x < -465 || (z > 220 && x < -340))) {
+    return {
+      type: 'steel-grating',
+      friction: (isWetWeather ? 0.68 : 0.86),
+      drag: 1.04,
+      tempRate: 0.8,
+      roughness: 0.35,
+    };
+  }
+
+  // Airport runway concrete slabs
+  if (district.id === 'airport' && z >= 340 && x >= 120) {
+    return {
+      type: 'airport-concrete',
+      friction: 1.05 * (isWetWeather ? 0.86 : 1.0),
+      drag: 0.94,
+      tempRate: 1.08,
+      roughness: 0.68,
+    };
+  }
+
+  // Rain puddles on city tarmac
+  if (isWetWeather) {
+    const puddle = getRoadPuddleFactor(x, z);
+    if (puddle > (weather === 'heavy-rain' ? 0.15 : 0.45)) {
+      return {
+        type: 'puddle',
+        friction: 0.56 * (1 - puddle * 0.16),
+        drag: 1.32 + puddle * 0.25,
+        tempRate: 0.35,
+        roughness: 0.06,
+      };
+    }
+    return {
+      type: 'wet-tarmac',
+      friction: weatherGrip,
+      drag: 1.05,
+      tempRate: 0.62,
+      roughness: 0.24,
+    };
+  }
+
+  return {
+    type: 'dry-asphalt',
+    friction: 1.0 * weatherGrip,
+    drag: 1.0,
+    tempRate: 1.0,
+    roughness: 0.62,
+  };
+}
+
+export interface SpeedTrapDef {
+  id: string;
+  name: string;
+  district: DistrictId;
+  x: number;
+  z: number;
+  heading: number;
+  targetKmh: number;
+  rewardCash: number;
+}
+
+export interface DriftZoneDef {
+  id: string;
+  name: string;
+  district: DistrictId;
+  x: number;
+  z: number;
+  radius: number;
+  targetScore: number;
+  rewardCash: number;
+}
+
+export interface StuntRampDef {
+  id: string;
+  name: string;
+  district: DistrictId;
+  x: number;
+  z: number;
+  heading: number;
+  width: number;
+  length: number;
+  height: number;
+  rewardCash: number;
+}
+
+export interface RepairStationDef {
+  id: string;
+  name: string;
+  district: DistrictId;
+  x: number;
+  z: number;
+  heading: number;
+}
+
+export interface PursuitBreakerDef {
+  id: string;
+  name: string;
+  kind: 'gantry' | 'scaffolding' | 'water-tower' | 'donut-sign' | 'fuel-canopy' | 'billboard';
+  district: DistrictId;
+  x: number;
+  z: number;
+  blastRadius: number;
+}
+
+export interface DestructibleBillboardDef {
+  id: string;
+  district: DistrictId;
+  x: number;
+  z: number;
+  heading: number;
+  rewardCash: number;
+}
+
+export const SPEED_TRAPS: SpeedTrapDef[] = [
+  { id: 'trap-dt-north', name: 'Downtown Expressway', district: 'downtown', x: 0, z: -360, heading: 0, targetKmh: 255, rewardCash: 1600 },
+  { id: 'trap-coast-bay', name: 'Meridian Bayfront', district: 'meridian-coast', x: 480, z: -110, heading: 0, targetKmh: 270, rewardCash: 1900 },
+  { id: 'trap-airport-runway', name: 'Runway Straight', district: 'airport', x: 240, z: 480, heading: Math.PI / 2, targetKmh: 310, rewardCash: 2600 },
+  { id: 'trap-neon-strip', name: 'Neon Boulevard', district: 'neon-quarter', x: 120, z: 240, heading: Math.PI / 2, targetKmh: 235, rewardCash: 1500 },
+  { id: 'trap-harbor-pier', name: 'Iron Pier Straight', district: 'harbor', x: -480, z: 100, heading: 0, targetKmh: 240, rewardCash: 1500 },
+  { id: 'trap-crown-ridge', name: 'Crown Ridge Dash', district: 'crown-heights', x: -240, z: -480, heading: Math.PI / 2, targetKmh: 245, rewardCash: 1700 },
+];
+
+export const DRIFT_ZONES: DriftZoneDef[] = [
+  { id: 'dz-neon-plaza', name: 'Neon Quarter Loop', district: 'neon-quarter', x: 0, z: 240, radius: 52, targetScore: 1800, rewardCash: 1800 },
+  { id: 'dz-harbor-dock', name: 'Dockside Hairpin', district: 'harbor', x: -480, z: 240, radius: 54, targetScore: 2200, rewardCash: 2000 },
+  { id: 'dz-crown-crest', name: 'Crown Switchback', district: 'crown-heights', x: -480, z: -480, radius: 54, targetScore: 2400, rewardCash: 2200 },
+  { id: 'dz-coast-turn', name: 'Bayfront Sweeper', district: 'meridian-coast', x: 480, z: 0, radius: 52, targetScore: 2100, rewardCash: 1900 },
+];
+
+export const STUNT_RAMPS: StuntRampDef[] = [
+  { id: 'ramp-airport-1', name: 'Tarmac Kicker', district: 'airport', x: 350, z: 480, heading: Math.PI / 2, width: 9, length: 13, height: 2.8, rewardCash: 1500 },
+  { id: 'ramp-coast-1', name: 'Seawall Launch', district: 'meridian-coast', x: 480, z: 120, heading: 0, width: 8.5, length: 12, height: 2.4, rewardCash: 1400 },
+  { id: 'ramp-harbor-1', name: 'Cargo Skip', district: 'harbor', x: -360, z: 240, heading: -Math.PI / 2, width: 8.5, length: 12, height: 2.5, rewardCash: 1450 },
+  { id: 'ramp-dt-1', name: 'Skyline Bridge', district: 'downtown', x: 0, z: -130, heading: 0, width: 8, length: 11.5, height: 2.2, rewardCash: 1300 },
+];
+
+export const REPAIR_STATIONS: RepairStationDef[] = [
+  { id: 'rep-dt', name: 'Vesper Pit Stop', district: 'downtown', x: 0, z: -200, heading: 0 },
+  { id: 'rep-neon', name: 'Neon Auto Works', district: 'neon-quarter', x: -120, z: 0, heading: Math.PI / 2 },
+  { id: 'rep-harbor', name: 'Dockside Service', district: 'harbor', x: -240, z: 120, heading: 0 },
+  { id: 'rep-coast', name: 'Meridian Bay Fuel', district: 'meridian-coast', x: 240, z: -120, heading: 0 },
+  { id: 'rep-airport', name: 'Aero Fuel Bay', district: 'airport', x: 480, z: 360, heading: 0 },
+];
+
+export const PURSUIT_BREAKERS: PursuitBreakerDef[] = [
+  { id: 'pb-dt-gantry', name: 'Skybridge Gantry', kind: 'gantry', district: 'downtown', x: 0, z: -480, blastRadius: 28 },
+  { id: 'pb-neon-sign', name: 'Neon Archway', kind: 'donut-sign', district: 'neon-quarter', x: 0, z: 120, blastRadius: 28 },
+  { id: 'pb-harbor-tower', name: 'Harbor Water Tower', kind: 'water-tower', district: 'harbor', x: -480, z: 0, blastRadius: 30 },
+  { id: 'pb-coast-scaffold', name: 'Coastal Scaffolding', kind: 'scaffolding', district: 'meridian-coast', x: 480, z: -240, blastRadius: 28 },
+  { id: 'pb-crown-billboard', name: 'Ridge Billboard', kind: 'billboard', district: 'crown-heights', x: -240, z: -240, blastRadius: 28 },
+  { id: 'pb-airport-canopy', name: 'Terminal Canopy', kind: 'fuel-canopy', district: 'airport', x: 240, z: 240, blastRadius: 30 },
+];
+
+export const DESTRUCTIBLE_BILLBOARDS: DestructibleBillboardDef[] = [
+  { id: 'bb-1', district: 'downtown', x: -120, z: -240, heading: Math.PI / 2, rewardCash: 1000 },
+  { id: 'bb-2', district: 'neon-quarter', x: 120, z: 0, heading: Math.PI / 2, rewardCash: 1000 },
+  { id: 'bb-3', district: 'harbor', x: -240, z: 240, heading: 0, rewardCash: 1100 },
+  { id: 'bb-4', district: 'meridian-coast', x: 360, z: -240, heading: Math.PI / 2, rewardCash: 1200 },
+  { id: 'bb-5', district: 'crown-heights', x: -480, z: -360, heading: 0, rewardCash: 1300 },
+  { id: 'bb-6', district: 'airport', x: 0, z: 480, heading: Math.PI / 2, rewardCash: 1400 },
+];
+

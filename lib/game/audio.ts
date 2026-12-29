@@ -1,4 +1,16 @@
-import { GameSettings, VehicleSpec } from '@/lib/game/types';
+import type { GameSettings, SurfaceType, VehicleSpec } from '@/lib/game/types';
+
+function makeSaturationCurve(amount = 24): Float32Array<ArrayBuffer> {
+  const samples = 256;
+  const buf = new ArrayBuffer(samples * 4);
+  const curve = new Float32Array(buf);
+  const k = Math.max(1, amount);
+  for (let i = 0; i < samples; i++) {
+    const x = (i * 2) / samples - 1;
+    curve[i] = ((3 + k) * x * 20 * (Math.PI / 180)) / (Math.PI + k * Math.abs(x));
+  }
+  return curve;
+}
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -6,18 +18,38 @@ export class AudioEngine {
   private engineGain: GainNode | null = null;
   private effectsGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
+
   private osc1: OscillatorNode | null = null;
   private osc2: OscillatorNode | null = null;
+  private subOsc: OscillatorNode | null = null;
+  private engFilter: BiquadFilterNode | null = null;
+  private engShaper: WaveShaperNode | null = null;
+  private lastCategory: string = '';
+
   private turboOsc: OscillatorNode | null = null;
   private turboGain: GainNode | null = null;
   private tireNoiseGain: GainNode | null = null;
   private tireFilter: BiquadFilterNode | null = null;
+  private surfaceNoiseGain: GainNode | null = null;
+  private surfaceFilter: BiquadFilterNode | null = null;
   private rainNoiseGain: GainNode | null = null;
+
   private sirenOsc: OscillatorNode | null = null;
   private sirenGain: GainNode | null = null;
+  private sirenPanner: PannerNode | null = null;
+
+  private rotorGain: GainNode | null = null;
+  private hornOsc1: OscillatorNode | null = null;
+  private hornOsc2: OscillatorNode | null = null;
+  private hornGain: GainNode | null = null;
+
   private musicInterval: number | null = null;
   private unlocked = false;
   private beatStep = 0;
+  private lastSpool = 0;
+  private lastMusicEnergy = 0;
+  private lastHeatLevel = 0;
+  private radioEnabled = true;
 
   private settings: GameSettings = {
     masterVolume: 0.7,
@@ -34,6 +66,10 @@ export class AudioEngine {
     showDevDiagnostics: false,
     mobileControlsMode: 'auto',
     cameraShakeScale: 1,
+    hudDensity: 'standard',
+    rubberBanding: true,
+    radioEnabled: true,
+    aiRadioEnabled: false,
     keyBindings: {
       throttle: 'KeyW',
       brake: 'KeyS',
@@ -49,7 +85,9 @@ export class AudioEngine {
   public unlock(): void {
     if (this.unlocked || typeof window === 'undefined') return;
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
@@ -62,24 +100,37 @@ export class AudioEngine {
       this.musicGain.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
 
-      // Engine harmonic synth pair
+      // Multi-oscillator saturated engine synthesizer
       this.osc1 = this.ctx.createOscillator();
       this.osc2 = this.ctx.createOscillator();
+      this.subOsc = this.ctx.createOscillator();
       this.osc1.type = 'sawtooth';
       this.osc2.type = 'triangle';
+      this.subOsc.type = 'sine';
 
-      const engFilter = this.ctx.createBiquadFilter();
-      engFilter.type = 'lowpass';
-      engFilter.frequency.value = 650;
+      this.engShaper = this.ctx.createWaveShaper();
+      this.engShaper.curve = makeSaturationCurve(22);
+
+      this.engFilter = this.ctx.createBiquadFilter();
+      this.engFilter.type = 'lowpass';
+      this.engFilter.frequency.value = 680;
+      this.engFilter.Q.value = 1.6;
 
       const oscSubGain = this.ctx.createGain();
       oscSubGain.gain.value = 0.14;
-      this.osc1.connect(engFilter);
-      this.osc2.connect(engFilter);
-      engFilter.connect(oscSubGain);
+      const subGain = this.ctx.createGain();
+      subGain.gain.value = 0.11;
+
+      this.osc1.connect(this.engShaper);
+      this.osc2.connect(this.engShaper);
+      this.engShaper.connect(this.engFilter);
+      this.engFilter.connect(oscSubGain);
+      this.subOsc.connect(subGain);
+      subGain.connect(this.engineGain);
       oscSubGain.connect(this.engineGain);
       this.osc1.start();
       this.osc2.start();
+      this.subOsc.start();
 
       // Turbo whine
       this.turboOsc = this.ctx.createOscillator();
@@ -90,7 +141,7 @@ export class AudioEngine {
       this.turboGain.connect(this.engineGain);
       this.turboOsc.start();
 
-      // White noise buffer for tire squeal & rain
+      // Shared white noise buffer for tire squeal, surface grit, rain & chopper rotor
       const sampleRate = this.ctx.sampleRate;
       const buf = this.ctx.createBuffer(1, sampleRate * 2, sampleRate);
       const data = buf.getChannelData(0);
@@ -101,14 +152,28 @@ export class AudioEngine {
       tireSrc.loop = true;
       this.tireFilter = this.ctx.createBiquadFilter();
       this.tireFilter.type = 'bandpass';
-      this.tireFilter.frequency.value = 1450;
-      this.tireFilter.Q.value = 4;
+      this.tireFilter.frequency.value = 1480;
+      this.tireFilter.Q.value = 4.2;
       this.tireNoiseGain = this.ctx.createGain();
       this.tireNoiseGain.gain.value = 0;
       tireSrc.connect(this.tireFilter);
       this.tireFilter.connect(this.tireNoiseGain);
       this.tireNoiseGain.connect(this.effectsGain);
       tireSrc.start();
+
+      const surfSrc = this.ctx.createBufferSource();
+      surfSrc.buffer = buf;
+      surfSrc.loop = true;
+      this.surfaceFilter = this.ctx.createBiquadFilter();
+      this.surfaceFilter.type = 'bandpass';
+      this.surfaceFilter.frequency.value = 500;
+      this.surfaceFilter.Q.value = 1.2;
+      this.surfaceNoiseGain = this.ctx.createGain();
+      this.surfaceNoiseGain.gain.value = 0;
+      surfSrc.connect(this.surfaceFilter);
+      this.surfaceFilter.connect(this.surfaceNoiseGain);
+      this.surfaceNoiseGain.connect(this.effectsGain);
+      surfSrc.start();
 
       const rainSrc = this.ctx.createBufferSource();
       rainSrc.buffer = buf;
@@ -123,14 +188,58 @@ export class AudioEngine {
       this.rainNoiseGain.connect(this.effectsGain);
       rainSrc.start();
 
-      // Police siren
+      // Helicopter rotor low-pass thump
+      const rotorSrc = this.ctx.createBufferSource();
+      rotorSrc.buffer = buf;
+      rotorSrc.loop = true;
+      const rotorFilter = this.ctx.createBiquadFilter();
+      rotorFilter.type = 'lowpass';
+      rotorFilter.frequency.value = 180;
+      this.rotorGain = this.ctx.createGain();
+      this.rotorGain.gain.value = 0;
+      rotorSrc.connect(rotorFilter);
+      rotorFilter.connect(this.rotorGain);
+      this.rotorGain.connect(this.effectsGain);
+      rotorSrc.start();
+
+      // 3D Spatialized Police Siren
       this.sirenOsc = this.ctx.createOscillator();
       this.sirenOsc.type = 'triangle';
       this.sirenGain = this.ctx.createGain();
       this.sirenGain.gain.value = 0;
-      this.sirenOsc.connect(this.sirenGain);
-      this.sirenGain.connect(this.effectsGain);
+      if (this.ctx.createPanner) {
+        this.sirenPanner = this.ctx.createPanner();
+        this.sirenPanner.panningModel = 'equalpower';
+        this.sirenPanner.distanceModel = 'inverse';
+        this.sirenPanner.refDistance = 18;
+        this.sirenPanner.maxDistance = 260;
+        this.sirenOsc.connect(this.sirenGain);
+        this.sirenGain.connect(this.sirenPanner);
+        this.sirenPanner.connect(this.effectsGain);
+      } else {
+        this.sirenOsc.connect(this.sirenGain);
+        this.sirenGain.connect(this.effectsGain);
+      }
       this.sirenOsc.start();
+
+      // Dual-tone street car horn
+      this.hornOsc1 = this.ctx.createOscillator();
+      this.hornOsc2 = this.ctx.createOscillator();
+      this.hornOsc1.type = 'sawtooth';
+      this.hornOsc2.type = 'sawtooth';
+      this.hornOsc1.frequency.value = 415;
+      this.hornOsc2.frequency.value = 518;
+      const hornFilter = this.ctx.createBiquadFilter();
+      hornFilter.type = 'lowpass';
+      hornFilter.frequency.value = 1600;
+      this.hornGain = this.ctx.createGain();
+      this.hornGain.gain.value = 0;
+      this.hornOsc1.connect(hornFilter);
+      this.hornOsc2.connect(hornFilter);
+      hornFilter.connect(this.hornGain);
+      this.hornGain.connect(this.effectsGain);
+      this.hornOsc1.start();
+      this.hornOsc2.start();
 
       this.applyVolumes();
       this.startAmbientSynth();
@@ -140,35 +249,108 @@ export class AudioEngine {
     }
   }
 
+  private configureCategoryVoice(category: VehicleSpec['category']): void {
+    if (!this.osc1 || !this.osc2 || !this.engShaper || category === this.lastCategory) return;
+    this.lastCategory = category;
+    if (category === 'muscle') {
+      this.osc1.type = 'sawtooth';
+      this.osc2.type = 'square';
+      this.engShaper.curve = makeSaturationCurve(38);
+    } else if (category === 'motorcycle') {
+      this.osc1.type = 'sawtooth';
+      this.osc2.type = 'sawtooth';
+      this.engShaper.curve = makeSaturationCurve(28);
+    } else if (category === 'supercar' || category === 'hypercar' || category === 'track-car') {
+      this.osc1.type = 'sawtooth';
+      this.osc2.type = 'triangle';
+      this.engShaper.curve = makeSaturationCurve(30);
+    } else if (category === 'jdm-coupe') {
+      this.osc1.type = 'sawtooth';
+      this.osc2.type = 'square';
+      this.engShaper.curve = makeSaturationCurve(24);
+    } else {
+      this.osc1.type = 'sawtooth';
+      this.osc2.type = 'triangle';
+      this.engShaper.curve = makeSaturationCurve(18);
+    }
+  }
+
   private startAmbientSynth(): void {
     if (this.musicInterval !== null || typeof window === 'undefined') return;
-    const bassNotes = [55, 55, 65.41, 73.42, 55, 55, 82.41, 73.42]; // A1-centered dark nightline pulse
+    const bassNotes = [55, 55, 65.41, 73.42, 55, 55, 82.41, 73.42];
+    const arpNotes = [220, 261.63, 329.63, 392.0, 440, 392.0, 329.63, 293.66];
     this.musicInterval = window.setInterval(() => {
-      if (!this.ctx || !this.musicGain || this.settings.muted || this.settings.musicVolume <= 0.02) return;
+      if (
+        !this.ctx ||
+        !this.musicGain ||
+        !this.radioEnabled ||
+        this.settings.muted ||
+        this.settings.musicVolume <= 0.02
+      ) {
+        return;
+      }
       if (this.ctx.state !== 'running') return;
       const now = this.ctx.currentTime;
-      const freq = bassNotes[this.beatStep % bassNotes.length];
+      const step = this.beatStep % 8;
+
+      // Bass stem
+      const freq = bassNotes[step];
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
       const flt = this.ctx.createBiquadFilter();
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(freq, now);
       flt.type = 'lowpass';
-      flt.frequency.setValueAtTime(340, now);
+      flt.frequency.setValueAtTime(320 + this.lastMusicEnergy * 240, now);
       flt.frequency.exponentialRampToValueAtTime(140, now + 0.22);
-      g.gain.setValueAtTime(0.08, now);
+      g.gain.setValueAtTime(0.075, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
       osc.connect(flt);
       flt.connect(g);
       g.connect(this.musicGain);
       osc.start(now);
       osc.stop(now + 0.27);
+
+      // Synthwave arp stem kicks in at high speed or pursuit
+      if (this.lastMusicEnergy > 0.35 || this.lastHeatLevel >= 1) {
+        const arp = this.ctx.createOscillator();
+        const ag = this.ctx.createGain();
+        arp.type = 'triangle';
+        arp.frequency.setValueAtTime(arpNotes[(this.beatStep * 2) % arpNotes.length], now);
+        ag.gain.setValueAtTime(0.025 + this.lastMusicEnergy * 0.015, now);
+        ag.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        arp.connect(ag);
+        ag.connect(this.musicGain);
+        arp.start(now);
+        arp.stop(now + 0.18);
+      }
+
+      // Soft kick pulse on beats 0 & 4 during races/pursuits
+      if ((step === 0 || step === 4) && (this.lastMusicEnergy > 0.45 || this.lastHeatLevel >= 2)) {
+        const kick = this.ctx.createOscillator();
+        const kg = this.ctx.createGain();
+        kick.type = 'sine';
+        kick.frequency.setValueAtTime(125, now);
+        kick.frequency.exponentialRampToValueAtTime(38, now + 0.11);
+        kg.gain.setValueAtTime(0.09, now);
+        kg.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+        kick.connect(kg);
+        kg.connect(this.musicGain);
+        kick.start(now);
+        kick.stop(now + 0.14);
+      }
+
       this.beatStep += 1;
-    }, 290);
+    }, 260);
+  }
+
+  public setRadioEnabled(enabled: boolean): void {
+    this.radioEnabled = enabled;
   }
 
   public updateSettings(s: GameSettings): void {
     this.settings = s;
+    this.radioEnabled = s.radioEnabled ?? true;
     this.applyVolumes();
   }
 
@@ -193,51 +375,152 @@ export class AudioEngine {
     active: boolean;
     rainIntensity: number;
     time: number;
+    speedKmh?: number;
+    surface?: SurfaceType;
+    nearestPoliceOffset?: { dx: number; dz: number } | null;
+    chopperActive?: boolean;
+    hornActive?: boolean;
   }): void {
     if (!this.ctx || !this.unlocked || !this.osc1 || !this.osc2) return;
     if (this.ctx.state === 'suspended' && params.active) {
       this.ctx.resume().catch(() => {});
     }
+    this.configureCategoryVoice(params.spec.category);
+
     const now = this.ctx.currentTime;
     const rpmRatio = Math.max(0, Math.min(1.15, params.rpm / Math.max(1, params.spec.handling.redlineRpm)));
+    const speedRatio = Math.min(1, (params.speedKmh ?? 0) / 280);
+    this.lastMusicEnergy = speedRatio;
+    this.lastHeatLevel = params.heatLevel;
+
     const fBase = params.spec.handling.engineFreqBase;
     const f = fBase * (0.65 + rpmRatio * 2.55);
 
-    this.osc1.frequency.setTargetAtTime(f, now, 0.04);
-    this.osc2.frequency.setTargetAtTime(f * params.spec.handling.engineHarmonic * 0.5, now, 0.04);
-
-    if (this.engineGain) {
-      const target = params.active ? this.settings.engineVolume * (0.45 + rpmRatio * 0.55) : 0;
-      this.engineGain.gain.setTargetAtTime(target, now, 0.08);
+    this.osc1.frequency.setTargetAtTime(f, now, 0.035);
+    this.osc2.frequency.setTargetAtTime(f * params.spec.handling.engineHarmonic * 0.5, now, 0.035);
+    if (this.subOsc) this.subOsc.frequency.setTargetAtTime(f * 0.5, now, 0.04);
+    if (this.engFilter) {
+      this.engFilter.frequency.setTargetAtTime(420 + rpmRatio * 1850 + (params.nitrousActive ? 650 : 0), now, 0.05);
     }
 
+    if (this.engineGain) {
+      const target = params.active ? this.settings.engineVolume * (0.42 + rpmRatio * 0.58) : 0;
+      this.engineGain.gain.setTargetAtTime(target, now, 0.07);
+    }
+
+    // Turbo spool + blow-off flutter trigger on sharp lift-off
+    if (this.lastSpool > 0.62 && params.turboSpool < 0.34 && params.active) {
+      this.playTurboFlutter(this.lastSpool);
+    }
+    this.lastSpool = params.turboSpool;
+
     if (this.turboOsc && this.turboGain) {
-      this.turboOsc.frequency.setTargetAtTime(900 + params.turboSpool * 2600 + (params.nitrousActive ? 800 : 0), now, 0.06);
+      this.turboOsc.frequency.setTargetAtTime(920 + params.turboSpool * 2650 + (params.nitrousActive ? 800 : 0), now, 0.06);
       this.turboGain.gain.setTargetAtTime(
-        params.active ? (params.turboSpool * 0.04 + (params.nitrousActive ? 0.075 : 0)) : 0,
+        params.active ? params.turboSpool * 0.042 + (params.nitrousActive ? 0.075 : 0) : 0,
         now,
         0.05,
       );
     }
 
+    // Tire squeal
     if (this.tireNoiseGain) {
       const squeal = params.active && params.isDrifting ? Math.min(0.14, params.driftIntensity * 0.14) : 0;
       this.tireNoiseGain.gain.setTargetAtTime(squeal, now, 0.05);
+    }
+
+    // Surface audio feedback (wet hiss, gravel crunch, steel hum, rumble strip)
+    if (this.surfaceNoiseGain && this.surfaceFilter) {
+      let sVol = 0;
+      let sFreq = 500;
+      if (params.active && speedRatio > 0.08) {
+        if (params.surface === 'puddle' || params.surface === 'wet-tarmac') {
+          sFreq = 1950;
+          sVol = speedRatio * (params.surface === 'puddle' ? 0.09 : 0.045);
+        } else if (params.surface === 'gravel') {
+          sFreq = 680;
+          sVol = speedRatio * 0.085;
+        } else if (params.surface === 'steel-grating') {
+          sFreq = 320;
+          sVol = speedRatio * 0.07;
+        } else if (params.surface === 'rumble-strip') {
+          sFreq = 140;
+          sVol = speedRatio * 0.11;
+        }
+      }
+      this.surfaceFilter.frequency.setTargetAtTime(sFreq, now, 0.08);
+      this.surfaceNoiseGain.gain.setTargetAtTime(sVol, now, 0.06);
     }
 
     if (this.rainNoiseGain) {
       this.rainNoiseGain.gain.setTargetAtTime(params.active ? params.rainIntensity * 0.06 : 0, now, 0.25);
     }
 
+    // Helicopter rotor pulsing
+    if (this.rotorGain) {
+      const pulse = params.chopperActive && params.active ? (0.04 + Math.max(0, Math.sin(params.time * 28)) * 0.06) : 0;
+      this.rotorGain.gain.setTargetAtTime(pulse, now, 0.04);
+    }
+
+    // 3D Spatialized Doppler Police Siren
     if (this.sirenOsc && this.sirenGain) {
       if (params.active && params.heatLevel >= 1) {
         const wail = 640 + Math.sin(params.time * 4.6) * 260;
-        this.sirenOsc.frequency.setTargetAtTime(wail, now, 0.06);
-        this.sirenGain.gain.setTargetAtTime(Math.min(0.055, 0.02 + params.heatLevel * 0.008), now, 0.1);
+        let doppler = 1.0;
+        if (this.sirenPanner && params.nearestPoliceOffset) {
+          const { dx, dz } = params.nearestPoliceOffset;
+          this.sirenPanner.positionX.value = Math.max(-180, Math.min(180, dx));
+          this.sirenPanner.positionZ.value = Math.max(-180, Math.min(180, dz));
+          const dist = Math.hypot(dx, dz);
+          doppler = Math.max(0.88, Math.min(1.12, 1.05 - dist * 0.0008));
+        }
+        this.sirenOsc.frequency.setTargetAtTime(wail * doppler, now, 0.06);
+        this.sirenGain.gain.setTargetAtTime(Math.min(0.065, 0.022 + params.heatLevel * 0.0085), now, 0.1);
       } else {
         this.sirenGain.gain.setTargetAtTime(0, now, 0.12);
       }
     }
+
+    // Car horn
+    if (this.hornGain) {
+      this.hornGain.gain.setTargetAtTime(params.hornActive && params.active ? 0.11 : 0, now, 0.02);
+    }
+  }
+
+  public playTurboFlutter(spoolStrength = 0.8): void {
+    if (!this.ctx || !this.effectsGain || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    const pulses = spoolStrength > 0.8 ? 3 : 2;
+    for (let i = 0; i < pulses; i++) {
+      const t = now + i * 0.068;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1650 - i * 240, t);
+      osc.frequency.exponentialRampToValueAtTime(980, t + 0.055);
+      g.gain.setValueAtTime(0.04 * spoolStrength, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      osc.connect(g);
+      g.connect(this.effectsGain);
+      osc.start(t);
+      osc.stop(t + 0.065);
+    }
+  }
+
+  public playBackfire(): void {
+    if (!this.ctx || !this.effectsGain || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.075);
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(g);
+    g.connect(this.effectsGain);
+    osc.start(now);
+    osc.stop(now + 0.085);
   }
 
   public playShiftPop(): void {
@@ -263,14 +546,14 @@ export class AudioEngine {
     const g = this.ctx.createGain();
     osc.type = 'triangle';
     const power = Math.max(0.15, Math.min(1, intensity / 25));
-    osc.frequency.setValueAtTime(110, now);
-    osc.frequency.exponentialRampToValueAtTime(32, now + 0.18);
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(30, now + 0.2);
     g.gain.setValueAtTime(0.28 * power, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
     osc.connect(g);
     g.connect(this.effectsGain);
     osc.start(now);
-    osc.stop(now + 0.22);
+    osc.stop(now + 0.24);
   }
 
   public playCountdownBeep(isGo = false): void {

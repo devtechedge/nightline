@@ -1,0 +1,162 @@
+import * as THREE from 'three';
+import type { CameraMode, VehiclePhysicsState } from '@/lib/game/types';
+
+const _targetPos = new THREE.Vector3();
+const _targetLook = new THREE.Vector3();
+
+/**
+ * Manages spring-damper rigs across all 6 camera modes with dynamic velocity /
+ * steering look-ahead, speed-reactive FOV, micro-shake trauma, plus Photo Mode
+ * free-cam orbit/pan/zoom.
+ */
+export class CameraSystem {
+  public readonly camera: THREE.PerspectiveCamera;
+  public mode: CameraMode = 'chase';
+  public camPos = new THREE.Vector3(0, 6, 12);
+  public camLook = new THREE.Vector3(0, 1.5, -10);
+  public trauma = 0;
+
+  // Garage orbit
+  public garageYaw = 2.45;
+  public garagePitch = 0.24;
+  public garageDist = 8.4;
+
+  // Photo mode free-cam orbit
+  public photoActive = false;
+  public photoYaw = 0.65;
+  public photoPitch = 0.2;
+  public photoDist = 7.2;
+  public photoFov = 48;
+  public photoHeightOffset = 0.9;
+
+  constructor(camera: THREE.PerspectiveCamera) {
+    this.camera = camera;
+  }
+
+  public addTrauma(amount: number): void {
+    this.trauma = Math.min(1, this.trauma + amount);
+  }
+
+  public snapBehind(x: number, y: number, z: number, heading: number): void {
+    const fwdX = -Math.sin(heading);
+    const fwdZ = -Math.cos(heading);
+    this.camPos.set(x - fwdX * 9.5, y + 4.2, z - fwdZ * 9.5);
+    this.camLook.set(x + fwdX * 10, y + 1.4, z + fwdZ * 10);
+  }
+
+  public updateTitleShowcase(dt: number, elapsedSec: number, carX: number, carZ: number, heading: number): void {
+    const fwdX = -Math.sin(heading);
+    const fwdZ = -Math.cos(heading);
+    const rightX = Math.cos(heading);
+    const rightZ = -Math.sin(heading);
+
+    const sway = Math.sin(elapsedSec * 0.22) * 1.35;
+    const cx = carX + fwdX * 6.9 + rightX * (4.4 + sway);
+    const cz = carZ + fwdZ * 6.9 + rightZ * (4.4 + sway);
+    const cy = 2.05 + Math.sin(elapsedSec * 0.35) * 0.18;
+    this.camera.position.set(cx, cy, cz);
+    this.camera.lookAt(carX - rightX * 0.4, 1.05, carZ - rightZ * 0.4);
+    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 50, 4, dt);
+    this.camera.updateProjectionMatrix();
+  }
+
+  public updateGarage(dt: number, isDragging: boolean): void {
+    if (!isDragging) {
+      this.garageYaw += dt * 0.2;
+    }
+    const y = 260 + 0.65 + Math.sin(this.garagePitch) * this.garageDist;
+    const horiz = Math.cos(this.garagePitch) * this.garageDist;
+    this.camera.position.set(Math.sin(this.garageYaw) * horiz, y, Math.cos(this.garageYaw) * horiz);
+    this.camera.lookAt(0, 260.25, 0);
+    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 44, 5, dt);
+    this.camera.updateProjectionMatrix();
+  }
+
+  public updatePhotoMode(targetX: number, targetY: number, targetZ: number): void {
+    const horiz = Math.cos(this.photoPitch) * this.photoDist;
+    this.camera.position.set(
+      targetX + Math.sin(this.photoYaw) * horiz,
+      targetY + this.photoHeightOffset + Math.sin(this.photoPitch) * this.photoDist,
+      targetZ + Math.cos(this.photoYaw) * horiz,
+    );
+    this.camera.lookAt(targetX, targetY + 0.95, targetZ);
+    if (Math.abs(this.camera.fov - this.photoFov) > 0.05) {
+      this.camera.fov = this.photoFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  public updateDriving(
+    dt: number,
+    elapsedSec: number,
+    p: VehiclePhysicsState,
+    shakeScale: number,
+    overrideMode?: CameraMode,
+  ): void {
+    const mode = overrideMode ?? this.mode;
+    const fwdX = -Math.sin(p.heading);
+    const fwdZ = -Math.cos(p.heading);
+    const rightX = Math.cos(p.heading);
+    const rightZ = -Math.sin(p.heading);
+
+    this.trauma = Math.max(0, this.trauma - dt * 1.95);
+    const rumbleBoost = p.surface === 'rumble-strip' || p.surface === 'gravel' ? Math.min(0.12, p.speedKmh * 0.0005) : 0;
+    const shake = (this.trauma * this.trauma * 0.4 + rumbleBoost) * shakeScale;
+
+    // Velocity & steering corner look-ahead
+    const lookAheadSide = THREE.MathUtils.clamp(p.steerAngle * 3.8 + p.driftAngleDeg * 0.045, -3.2, 3.2);
+    const velMag = Math.max(1, Math.hypot(p.vx, p.vz));
+    const driftBlend = Math.min(0.32, Math.abs(p.driftAngleDeg) / 90);
+    const aimX = THREE.MathUtils.lerp(fwdX, p.vx / velMag, driftBlend);
+    const aimZ = THREE.MathUtils.lerp(fwdZ, p.vz / velMag, driftBlend);
+
+    if (mode === 'chase' || mode === 'close-chase') {
+      const dist = mode === 'chase' ? 8.1 + (p.speedKmh / 350) * 1.9 : 5.95 + (p.speedKmh / 360) * 0.85;
+      const height = mode === 'chase' ? 3.2 : 2.28;
+      _targetPos.set(
+        p.x - aimX * dist + rightX * (p.steerAngle * -1.45),
+        p.y + height + (p.suspensionPitch * -0.45),
+        p.z - aimZ * dist + rightZ * (p.steerAngle * -1.45),
+      );
+      _targetLook.set(
+        p.x + aimX * 14.5 + rightX * lookAheadSide,
+        p.y + 1.28,
+        p.z + aimZ * 14.5 + rightZ * lookAheadSide,
+      );
+      const damp = 1 - Math.exp(-9.8 * dt);
+      this.camPos.lerp(_targetPos, damp);
+      this.camLook.lerp(_targetLook, damp);
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+    } else if (mode === 'hood') {
+      this.camera.position.set(p.x + fwdX * 0.85, p.y + 1.28, p.z + fwdZ * 0.85);
+      this.camera.lookAt(p.x + fwdX * 30 + rightX * lookAheadSide, p.y + 1.0, p.z + fwdZ * 30 + rightZ * lookAheadSide);
+    } else if (mode === 'cockpit') {
+      this.camera.position.set(
+        p.x - fwdX * 0.14 + rightX * -0.26,
+        p.y + 1.18,
+        p.z - fwdZ * 0.14 + rightZ * -0.26,
+      );
+      this.camera.lookAt(p.x + fwdX * 26 + rightX * (lookAheadSide * 0.9), p.y + 1.05, p.z + fwdZ * 26 + rightZ * (lookAheadSide * 0.9));
+    } else if (mode === 'bumper') {
+      this.camera.position.set(p.x + fwdX * 2.1, p.y + 0.62, p.z + fwdZ * 2.1);
+      this.camera.lookAt(p.x + fwdX * 32, p.y + 0.55, p.z + fwdZ * 32);
+    } else {
+      // Dynamic cinematic replay orbit
+      const a = elapsedSec * 0.55;
+      const dist = 9.5 + Math.sin(elapsedSec * 0.35) * 2.2;
+      this.camera.position.set(p.x + Math.sin(a) * dist, p.y + 3.6 + Math.cos(elapsedSec * 0.4) * 1.1, p.z + Math.cos(a) * dist);
+      this.camera.lookAt(p.x, p.y + 1.05, p.z);
+    }
+
+    if (shake > 0.001) {
+      this.camera.position.x += (Math.random() - 0.5) * shake;
+      this.camera.position.y += (Math.random() - 0.5) * shake;
+    }
+
+    const boostFov = (p.drafting ?? 0) * 3.5 + (p.nitrousActive ? 8.5 : 0);
+    const targetFov = 58 + Math.min(24, (p.speedKmh / 330) * 19) + boostFov;
+    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6.2, dt);
+    this.camera.updateProjectionMatrix();
+  }
+}

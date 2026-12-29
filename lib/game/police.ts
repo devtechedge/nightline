@@ -35,7 +35,43 @@ export function createInitialPoliceSystem(): PoliceSystemState {
     units: [],
     escapesCount: 0,
     bustsCount: 0,
+    chopperActive: false,
+    chopperX: 0,
+    chopperZ: 0,
+    chopperHeading: 0,
+    spikeStrips: [],
   };
+}
+
+/**
+ * Triggers a Pursuit Breaker structure collapse, disabling nearby police units
+ * and awarding bonus pursuit cash.
+ */
+export function triggerPursuitBreaker(
+  police: PoliceSystemState,
+  x: number,
+  z: number,
+  blastRadius = 28,
+): number {
+  let disabledCount = 0;
+  for (const unit of police.units) {
+    const d = Math.hypot(unit.x - x, unit.z - z);
+    if (d <= blastRadius && (unit.disabledTimer ?? 0) <= 0) {
+      unit.disabledTimer = 14;
+      unit.vx = 0;
+      unit.vz = 0;
+      unit.speedKmh = 0;
+      unit.state = 'lost';
+      disabledCount += 1;
+    }
+  }
+  if (disabledCount > 0) {
+    const bonus = disabledCount * 1500;
+    police.pursuitBonusCash += bonus;
+    police.cooldownProgress = Math.min(0.95, police.cooldownProgress + 0.25);
+    police.lastCallout = `Pursuit Breaker! ${disabledCount} unit${disabledCount > 1 ? 's' : ''} disabled (+$${bonus.toLocaleString()}).`;
+  }
+  return disabledCount;
 }
 
 export function addHeat(police: PoliceSystemState, amount: number): void {
@@ -98,6 +134,8 @@ export interface PoliceStepResult {
   rammed: boolean;
   ramImpact: number;
   escapeBonusCash: number;
+  spikeHit: boolean;
+  spikeWarning: boolean;
 }
 
 export function stepPoliceSystem(
@@ -106,12 +144,15 @@ export function stepPoliceSystem(
   dt: number,
   difficulty: DifficultyLevel,
   inActiveEvent: boolean,
+  inCover = false,
 ): PoliceStepResult {
   let busted = false;
   let escaped = false;
   let rammed = false;
   let ramImpact = 0;
   let escapeBonusCash = 0;
+  let spikeHit = false;
+  let spikeWarning = false;
 
   // Ambient speeding raises suspicion gently outside drag races
   if (player.speedKmh > 215 && !inActiveEvent) {
@@ -149,8 +190,16 @@ export function stepPoliceSystem(
 
   for (let i = 0; i < police.units.length; i++) {
     const unit = police.units[i];
+    if ((unit.disabledTimer ?? 0) > 0) {
+      unit.disabledTimer = Math.max(0, (unit.disabledTimer ?? 0) - dt);
+      unit.speedKmh = 0;
+      unit.vx *= 0.9;
+      unit.vz *= 0.9;
+      continue;
+    }
     unit.sirenPhase += dt * (isChasing ? 12 : 4);
     unit.ramCooldown = Math.max(0, unit.ramCooldown - dt);
+    unit.pitCooldown = Math.max(0, (unit.pitCooldown ?? 0) - dt);
 
     const dx = player.x - unit.x;
     const dz = player.z - unit.z;
@@ -226,6 +275,11 @@ export function stepPoliceSystem(
       player.x += nx * (3.6 - dist);
       player.z += nz * (3.6 - dist);
       player.damage = Math.min(1, player.damage + (unit.archetype === 'enforcer' ? 0.06 : 0.035));
+      // Enforcer/Interceptor PIT spin torque on rear quarter hits
+      if (police.heatLevel >= 2 && (unit.pitCooldown ?? 0) <= 0 && player.speedKmh > 70) {
+        player.spinTorque = Math.max(-2.2, Math.min(2.2, (player.spinTorque ?? 0) + (i % 2 === 0 ? 1.4 : -1.4)));
+        unit.pitCooldown = 4.2;
+      }
       unit.vx *= 0.45;
       unit.vz *= 0.45;
       unit.ramCooldown = 1.6;
@@ -235,19 +289,72 @@ export function stepPoliceSystem(
     }
   }
 
+  // Overhead Pursuit Chopper at Heat 5 (or Heat 4 high pursuit)
+  if (police.heatLevel >= 4 && (police.overallState === 'pursuit' || police.overallState === 'intercept')) {
+    police.chopperActive = true;
+    const prevAngle = Math.atan2((police.chopperZ ?? player.z) - player.z, (police.chopperX ?? player.x) - player.x);
+    const orbitAngle = prevAngle + dt * 0.52;
+    const targetCx = player.x + Math.cos(orbitAngle) * 28;
+    const targetCz = player.z + Math.sin(orbitAngle) * 28;
+    police.chopperX = (police.chopperX ?? targetCx) + (targetCx - (police.chopperX ?? targetCx)) * Math.min(1, dt * 2.5);
+    police.chopperZ = (police.chopperZ ?? targetCz) + (targetCz - (police.chopperZ ?? targetCz)) * Math.min(1, dt * 2.5);
+    police.chopperHeading = orbitAngle + Math.PI / 2;
+  } else {
+    police.chopperActive = false;
+  }
+
+  // Spike strips deployed ahead of player at Heat 3+
+  const strips = (police.spikeStrips ??= []);
+  if (police.heatLevel >= 3 && strips.length < 2 && police.pursuitTimer > 8 && player.speedKmh > 90) {
+    const last = strips[strips.length - 1];
+    if (!last || Math.hypot(last.x - player.x, last.z - player.z) > 160) {
+      const fwdX = -Math.sin(player.heading);
+      const fwdZ = -Math.cos(player.heading);
+      strips.push({
+        id: `spike-${Math.floor(police.pursuitTimer * 10)}`,
+        x: player.x + fwdX * 135,
+        z: player.z + fwdZ * 135,
+        heading: player.heading,
+        width: 11,
+        active: true,
+        triggered: false,
+        ttl: 22,
+      });
+      police.lastCallout = 'Dispatch: Spike strip deployed ahead! Watch the shoulder.';
+    }
+  }
+  for (let i = strips.length - 1; i >= 0; i--) {
+    const st = strips[i];
+    st.ttl -= dt;
+    const d = Math.hypot(player.x - st.x, player.z - st.z);
+    if (d < 55 && st.active && !st.triggered) spikeWarning = true;
+    if (d < st.width * 0.52 && st.active && !st.triggered) {
+      st.triggered = true;
+      st.active = false;
+      player.tirePunctureTimer = 6.5;
+      player.spinTorque = (player.spinTorque ?? 0) + (Math.random() > 0.5 ? 1.15 : -1.15);
+      spikeHit = true;
+      police.lastCallout = 'Tire punctured by spike strip! Limping until seal engages.';
+    }
+    if (st.ttl <= 0 || d > 260) {
+      strips.splice(i, 1);
+    }
+  }
+
   // Pursuit state machine transitions
   if (police.heatLevel > 0) {
     police.pursuitTimer += dt;
     police.pursuitBonusCash = Math.round(police.pursuitTimer * (45 + police.heatLevel * 35));
 
     if (anyCloseVisual) {
-      police.cooldownProgress = Math.max(0, police.cooldownProgress - dt * 0.4);
+      police.cooldownProgress = Math.max(0, police.cooldownProgress - dt * (inCover ? 0.12 : 0.4));
       police.overallState = police.heatLevel >= 3 ? 'intercept' : 'pursuit';
       police.lastCallout = STATE_CALLOUTS[police.overallState];
-    } else if (closestDist > 120) {
+    } else if (closestDist > 120 || inCover) {
       police.overallState = police.cooldownProgress > 0.25 ? 'cooldown' : 'lost';
-      police.cooldownProgress = Math.min(1, police.cooldownProgress + dt * (0.14 - police.heatLevel * 0.01));
-      police.lastCallout = STATE_CALLOUTS[police.overallState];
+      const coverBonus = inCover ? 1.75 : 1.0;
+      police.cooldownProgress = Math.min(1, police.cooldownProgress + dt * Math.max(0.06, (0.14 - police.heatLevel * 0.01)) * coverBonus);
+      police.lastCallout = inCover ? 'Out of line of sight in cover. Cooldown accelerated.' : STATE_CALLOUTS[police.overallState];
 
       if (police.cooldownProgress >= 1) {
         escaped = true;
@@ -299,5 +406,5 @@ export function stepPoliceSystem(
     police.cooldownProgress = 0;
   }
 
-  return { busted, escaped, rammed, ramImpact, escapeBonusCash };
+  return { busted, escaped, rammed, ramImpact, escapeBonusCash, spikeHit, spikeWarning };
 }

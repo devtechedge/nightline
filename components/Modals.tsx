@@ -367,6 +367,20 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 <option value="mph">MPH</option>
               </select>
             </label>
+            <label className="space-y-1">
+              <span className="text-slate-400">HUD Density</span>
+              <select
+                value={s.hudDensity ?? 'standard'}
+                onChange={(e) =>
+                  updateSettings({ hudDensity: e.target.value as 'minimal' | 'standard' | 'telemetry' })
+                }
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-2 text-white"
+              >
+                <option value="minimal">Minimal</option>
+                <option value="standard">Standard</option>
+                <option value="telemetry">Full Telemetry</option>
+              </select>
+            </label>
           </div>
 
           {/* Toggles */}
@@ -386,6 +400,30 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 onChange={(e) => updateSettings({ showMinimap: e.target.checked })}
               />
               Show Minimap
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+              <input
+                type="checkbox"
+                checked={s.rubberBanding ?? true}
+                onChange={(e) => updateSettings({ rubberBanding: e.target.checked })}
+              />
+              Fair AI Rubber-Banding
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+              <input
+                type="checkbox"
+                checked={s.radioEnabled ?? true}
+                onChange={(e) => updateSettings({ radioEnabled: e.target.checked })}
+              />
+              Synthwave Radio (N)
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+              <input
+                type="checkbox"
+                checked={s.aiRadioEnabled ?? false}
+                onChange={(e) => updateSettings({ aiRadioEnabled: e.target.checked })}
+              />
+              Spotter Radio Callouts
             </label>
             <label className="flex items-center gap-2 cursor-pointer text-slate-200">
               <input

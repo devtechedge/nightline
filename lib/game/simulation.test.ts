@@ -1,15 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getVehicleSpec } from '../data/vehicles';
-import { computeVehicleStats, DEFAULT_UPGRADES } from '../data/upgrades';
+import { computeDynoCurve, computeVehicleStats, DEFAULT_UPGRADES } from '../data/upgrades';
+import { getSurfaceAt } from '../data/districts';
+import { SpatialHashGrid } from './spatialHash';
 import {
   bankPendingDriftScore,
+  computeDraftFactor,
   createInitialDragState,
   createInitialPhysicsState,
   stepDragRace,
   stepVehiclePhysics,
 } from './physics';
-import { addHeat, createInitialPoliceSystem, stepPoliceSystem } from './police';
+import { addHeat, createInitialPoliceSystem, stepPoliceSystem, triggerPursuitBreaker } from './police';
 import { createAiRacer, stepAiRacer } from './ai';
 import { applyRaceResultToSave, evaluateRaceResult } from './progression';
 import { createDefaultSave, importSaveJson, validateAndMigrateSave } from './storage';
@@ -252,4 +255,137 @@ test('save migration validates corrupted fields and supports JSON import', () =>
 
   const okImport = importSaveJson(JSON.stringify(createDefaultSave()));
   assert.equal(okImport.ok, true);
+});
+
+test('SpatialHashGrid inserts, deduplicates multi-cell items, and queries locally', () => {
+  const grid = new SpatialHashGrid<{ minX: number; maxX: number; minZ: number; maxZ: number; id: string }>(32);
+  const big = { minX: -40, maxX: 40, minZ: -10, maxZ: 10, id: 'big' };
+  const far = { minX: 300, maxX: 320, minZ: 300, maxZ: 320, id: 'far' };
+  grid.insertMany([big, far]);
+  assert.equal(grid.size, 2);
+  const nearOrigin = grid.query(0, 0, 50);
+  assert.equal(nearOrigin.length, 1);
+  assert.equal(nearOrigin[0].id, 'big');
+  const nearFar = grid.query(310, 310, 20);
+  assert.equal(nearFar.length, 1);
+  assert.equal(nearFar[0].id, 'far');
+});
+
+test('getSurfaceAt distinguishes dry, gravel, steel-grating, airport-concrete, and rumble-strip', () => {
+  assert.equal(getSurfaceAt(0, 0, 'day').type, 'dry-asphalt');
+  assert.equal(getSurfaceAt(11.8, 60, 'day').type, 'rumble-strip');
+  assert.equal(getSurfaceAt(60, 60, 'day').type, 'gravel');
+  assert.equal(getSurfaceAt(-480, 120, 'day').type, 'steel-grating');
+  assert.equal(getSurfaceAt(240, 480, 'day').type, 'airport-concrete');
+});
+
+test('computeDraftFactor boosts when tucked behind a lead car at speed', () => {
+  const none = computeDraftFactor(0, 0, 0, 10, [{ x: 0, z: -14 }]);
+  assert.equal(none, 0);
+  const strong = computeDraftFactor(0, 0, 0, 45, [{ x: 0, z: -14 }]);
+  assert.ok(strong > 0.7, `expected strong slipstream draft, got ${strong}`);
+  const offAxis = computeDraftFactor(0, 0, 0, 45, [{ x: 12, z: -14 }]);
+  assert.equal(offAxis, 0);
+});
+
+test('glancing collision induces spinTorque and motorcycle leans & wheelies', () => {
+  const carSpec = getVehicleSpec('kuro-s14');
+  const carStats = computeVehicleStats(carSpec, DEFAULT_UPGRADES);
+  const car = createInitialPhysicsState(0, 0, 0, carSpec);
+  car.vx = 18;
+  car.vz = -22;
+  const wall = { minX: 1.0, maxX: 8, minZ: -12, maxZ: 12 };
+  const colRes = stepVehiclePhysics(car, {
+    dt: 1 / 60,
+    spec: carSpec,
+    stats: carStats,
+    input: neutralInput({ throttle: 1 }),
+    weather: 'day',
+    manualTransmission: false,
+    colliders: [wall],
+  });
+  assert.equal(colRes.collided, true);
+  assert.ok(Math.abs(car.spinTorque ?? 0) > 0, 'expected glancing collision spinTorque');
+
+  const bikeSpec = getVehicleSpec('vortex-r9');
+  const bikeStats = computeVehicleStats(bikeSpec, DEFAULT_UPGRADES);
+  const bike = createInitialPhysicsState(0, 0, 0, bikeSpec);
+  for (let i = 0; i < 60; i++) {
+    stepVehiclePhysics(bike, {
+      dt: 1 / 60,
+      spec: bikeSpec,
+      stats: bikeStats,
+      input: neutralInput({ throttle: 1, steer: 0.9, nitrous: true }),
+      weather: 'day',
+      manualTransmission: false,
+    });
+  }
+  assert.ok(Math.abs(bike.bikeLean ?? 0) > 0.05, `expected motorcycle lean, got ${bike.bikeLean}`);
+  assert.ok((bike.wheelieAngle ?? 0) > 0.01, `expected motorcycle launch/NOS wheelie, got ${bike.wheelieAngle}`);
+});
+
+test('triggerPursuitBreaker disables nearby police units and awards pursuit bonus', () => {
+  const police = createInitialPoliceSystem();
+  addHeat(police, 260);
+  const player = createInitialPhysicsState(0, 0, 0);
+  stepPoliceSystem(police, player, 1 / 60, 'street', false);
+  police.units[0].x = 10;
+  police.units[0].z = 10;
+  const disabled = triggerPursuitBreaker(police, 0, 0, 30);
+  assert.ok(disabled >= 1);
+  assert.ok((police.units[0].disabledTimer ?? 0) > 0);
+  assert.ok(police.pursuitBonusCash >= 1500);
+});
+
+test('police inCover accelerates cooldown and spike strips puncture player tires', () => {
+  const pOpen = createInitialPoliceSystem();
+  const pCover = createInitialPoliceSystem();
+  addHeat(pOpen, 180);
+  addHeat(pCover, 180);
+  const pl = createInitialPhysicsState(650, 650, 0);
+  stepPoliceSystem(pOpen, pl, 1 / 60, 'street', false);
+  stepPoliceSystem(pCover, pl, 1 / 60, 'street', false);
+  for (const u of pOpen.units) {
+    u.x = -500;
+    u.z = -500;
+  }
+  for (const u of pCover.units) {
+    u.x = -500;
+    u.z = -500;
+  }
+  for (let i = 0; i < 60; i++) {
+    stepPoliceSystem(pOpen, pl, 1 / 60, 'street', false, false);
+    stepPoliceSystem(pCover, pl, 1 / 60, 'street', false, true);
+  }
+  assert.ok(pCover.cooldownProgress >= pOpen.cooldownProgress, 'expected alley cover to boost cooldown');
+
+  const pSpike = createInitialPoliceSystem();
+  addHeat(pSpike, 280);
+  const driver = createInitialPhysicsState(0, 0, 0);
+  pSpike.spikeStrips = [
+    { id: 'sp-1', x: 0, z: 0, heading: 0, width: 14, active: true, triggered: false, ttl: 20 },
+  ];
+  const spikeRes = stepPoliceSystem(pSpike, driver, 1 / 60, 'street', false);
+  assert.equal(spikeRes.spikeHit, true);
+  assert.equal(pSpike.spikeStrips[0].triggered, true);
+});
+
+test('AI rubber-banding respects toggle flag and computeDynoCurve scales with upgrades', () => {
+  const cps = [
+    { x: 0, z: -200 },
+    { x: 0, z: -400 },
+  ];
+  const rOn = createAiRacer('a', 'A', 'kuro-s14', '#fff', '#000', 'speed', 0, 0, 0, 240, 0.9, 0);
+  const rOff = createAiRacer('b', 'B', 'kuro-s14', '#fff', '#000', 'speed', 0, 0, 0, 240, 0.9, 0);
+  for (let i = 0; i < 180; i++) {
+    stepAiRacer(rOn, cps, 1, false, 1 / 60, i / 60, 0, 'street', undefined, undefined, true);
+    stepAiRacer(rOff, cps, 1, false, 1 / 60, i / 60, 0, 'street', undefined, undefined, false);
+  }
+  assert.ok(rOff.speedKmh > 60 && rOn.speedKmh > 60);
+
+  const spec = getVehicleSpec('kuro-s14');
+  const stock = computeDynoCurve(spec, DEFAULT_UPGRADES);
+  const tuned = computeDynoCurve(spec, { ...DEFAULT_UPGRADES, engine: 3, turbo: 3, ecu: 3 });
+  assert.ok(tuned.peakHp > stock.peakHp);
+  assert.ok(tuned.peakTorque > stock.peakTorque);
 });

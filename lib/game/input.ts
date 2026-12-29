@@ -116,16 +116,20 @@ export class InputManager {
     if (this.touch.handbrake) handbrake = true;
     if (this.touch.nitrous) nitrous = true;
 
-    // Merge Gamepad API
+    // Merge Gamepad API with radial deadzone and analog triggers
     let gpCamera = false;
     let gpPause = false;
+    let gpHorn = false;
     if (typeof navigator !== 'undefined' && navigator.getGamepads) {
       const pads = navigator.getGamepads();
       const pad = pads?.[0];
       if (pad && pad.connected) {
-        const axisX = pad.axes[0] ?? 0;
-        if (Math.abs(axisX) > 0.12) {
-          steer = -Math.max(-1, Math.min(1, axisX));
+        const rawX = pad.axes[0] ?? 0;
+        const deadzone = 0.13;
+        if (Math.abs(rawX) > deadzone) {
+          const scaled = (Math.abs(rawX) - deadzone) / (1 - deadzone);
+          // Subtle non-linear response curve for fine highway precision
+          steer = -Math.sign(rawX) * Math.pow(Math.min(1, scaled), 1.35);
         }
         const rt = pad.buttons[7]?.value ?? 0;
         const lt = pad.buttons[6]?.value ?? 0;
@@ -135,6 +139,7 @@ export class InputManager {
         if (pad.buttons[2]?.pressed || pad.buttons[5]?.pressed) nitrous = true;
         if (pad.buttons[3]?.pressed) gpCamera = true;
         if (pad.buttons[9]?.pressed) gpPause = true;
+        if (pad.buttons[10]?.pressed) gpHorn = true; // L3 horn
       }
     }
 
@@ -151,6 +156,31 @@ export class InputManager {
       pause: this.consumeKey('Escape', 'KeyP') || gpPause,
       interact: this.consumeKey('KeyE', 'Enter'),
       muteToggle: this.consumeKey('KeyM'),
+      horn: this.held.has('KeyH') || gpHorn,
+      flashLights: this.consumeKey('KeyF'),
+      photoMode: this.consumeKey('KeyU', 'F8'),
+      radioToggle: this.consumeKey('KeyN'),
     };
+  }
+
+  public triggerRumble(weakMagnitude: number, strongMagnitude: number, durationMs = 110): void {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    try {
+      const pad = navigator.getGamepads()?.[0] as
+        | (Gamepad & {
+            vibrationActuator?: {
+              playEffect?: (type: string, params: Record<string, number>) => Promise<void>;
+            };
+          })
+        | undefined;
+      pad?.vibrationActuator?.playEffect?.('dual-rumble', {
+        startDelay: 0,
+        duration: durationMs,
+        weakMagnitude: Math.max(0, Math.min(1, weakMagnitude)),
+        strongMagnitude: Math.max(0, Math.min(1, strongMagnitude)),
+      });
+    } catch {
+      // Ignore browsers without dual-rumble support
+    }
   }
 }
