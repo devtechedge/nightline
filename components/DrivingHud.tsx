@@ -85,14 +85,14 @@ export function DrivingHud({
       }`}
     >
       {/* TOP PERIMETER: District / Event Status (Left) + Utility Icon Strip (Right) */}
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-2 sm:gap-4">
         {/* Top-Left: Location & Race Info */}
-        <div className="space-y-2 max-w-xs">
-          <div className="panel-surface rounded px-3.5 py-2 inline-flex flex-col">
-            <span className="font-display text-sm font-bold tracking-wide text-white">
+        <div className="space-y-2 max-w-[200px] sm:max-w-xs min-w-0">
+          <div className="panel-surface rounded px-3 sm:px-3.5 py-1.5 sm:py-2 inline-flex flex-col max-w-full">
+            <span className="font-display text-xs sm:text-sm font-bold tracking-wide text-white truncate">
               {hud.activeEventName ?? hud.districtName}
             </span>
-            <span className="text-[11px] text-slate-300 font-mono-num">
+            <span className="text-[10px] sm:text-[11px] text-slate-300 font-mono-num truncate">
               ${save.cash.toLocaleString()} · {save.reputation} REP · {hud.cameraMode.replace('-', ' ').toUpperCase()}
             </span>
           </div>
@@ -196,8 +196,8 @@ export function DrivingHud({
           )}
         </div>
 
-        {/* Top-Right: Compact Action Buttons */}
-        <div className="flex items-center gap-1.5 pointer-events-auto">
+        {/* Top-Right: Compact Action Buttons (theme toggle rightmost) */}
+        <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-1 sm:gap-1.5 pointer-events-auto shrink-0 flex-none max-w-full">
           <button
             type="button"
             tabIndex={-1}
@@ -207,7 +207,7 @@ export function DrivingHud({
               e.currentTarget.blur();
               onOpenGarage();
             }}
-            className="p-2 panel-surface rounded text-slate-200 hover:text-cyan-300 cursor-pointer"
+            className="w-9 h-9 flex items-center justify-center panel-surface rounded text-slate-200 hover:text-cyan-300 cursor-pointer shrink-0"
           >
             <Wrench className="w-4 h-4" />
           </button>
@@ -220,7 +220,7 @@ export function DrivingHud({
               e.currentTarget.blur();
               onOpenMap();
             }}
-            className="p-2 panel-surface rounded text-slate-200 hover:text-cyan-300 cursor-pointer"
+            className="w-9 h-9 flex items-center justify-center panel-surface rounded text-slate-200 hover:text-cyan-300 cursor-pointer shrink-0"
           >
             <MapIcon className="w-4 h-4" />
           </button>
@@ -233,7 +233,7 @@ export function DrivingHud({
               e.currentTarget.blur();
               onOpenCareer();
             }}
-            className="p-2 panel-surface rounded text-slate-200 hover:text-amber-300 cursor-pointer"
+            className="w-9 h-9 flex items-center justify-center panel-surface rounded text-slate-200 hover:text-amber-300 cursor-pointer shrink-0"
           >
             <Trophy className="w-4 h-4" />
           </button>
@@ -246,22 +246,9 @@ export function DrivingHud({
               e.currentTarget.blur();
               onTriggerPursuit();
             }}
-            className="p-2 panel-surface rounded text-rose-300 hover:text-rose-200 cursor-pointer"
+            className="w-9 h-9 flex items-center justify-center panel-surface rounded text-rose-300 hover:text-rose-200 cursor-pointer shrink-0"
           >
             <Flame className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={isDay ? 'Switch to Night Mode' : 'Switch to Sunny Day'}
-            title={isDay ? 'Switch to Night' : 'Switch to Sunny Day'}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              updateSettings({ weather: isDay ? 'clear-night' : 'day' });
-            }}
-            className="p-2 panel-surface rounded text-amber-300 hover:text-amber-200 cursor-pointer"
-          >
-            {isDay ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4 text-cyan-300" />}
           </button>
           <button
             type="button"
@@ -272,7 +259,7 @@ export function DrivingHud({
               e.currentTarget.blur();
               onCycleCamera();
             }}
-            className="p-2 panel-surface rounded text-slate-200 hover:text-cyan-300 cursor-pointer"
+            className="w-9 h-9 hidden sm:flex items-center justify-center panel-surface rounded text-slate-200 hover:text-cyan-300 cursor-pointer shrink-0"
           >
             <Camera className="w-4 h-4" />
           </button>
@@ -285,7 +272,7 @@ export function DrivingHud({
               e.currentTarget.blur();
               onReset();
             }}
-            className="p-2 panel-surface rounded text-slate-200 hover:text-amber-300 cursor-pointer"
+            className="w-9 h-9 hidden sm:flex items-center justify-center panel-surface rounded text-slate-200 hover:text-amber-300 cursor-pointer shrink-0"
           >
             <RotateCcw className="w-4 h-4" />
           </button>
@@ -298,7 +285,7 @@ export function DrivingHud({
               e.currentTarget.blur();
               onToggleMute();
             }}
-            className="p-2 panel-surface rounded text-slate-200 hover:text-cyan-300 cursor-pointer"
+            className="w-9 h-9 flex items-center justify-center panel-surface rounded text-slate-200 hover:text-cyan-300 cursor-pointer shrink-0"
           >
             {save.settings.muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
           </button>
@@ -311,9 +298,28 @@ export function DrivingHud({
               e.currentTarget.blur();
               onPause();
             }}
-            className="p-2 panel-surface rounded text-slate-200 hover:text-cyan-300 cursor-pointer"
+            className="w-9 h-9 flex items-center justify-center panel-surface rounded text-slate-200 hover:text-cyan-300 cursor-pointer shrink-0"
           >
             <Pause className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            data-theme-toggle="true"
+            aria-label={isDay ? 'Switch to dark mode' : 'Switch to light mode'}
+            title={isDay ? 'Switch to dark mode (Night)' : 'Switch to light mode (Sunny Day)'}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              updateSettings({ weather: isDay ? 'clear-night' : 'day' });
+            }}
+            className="relative w-9 h-9 flex items-center justify-center panel-surface rounded hover:border-cyan-400/50 cursor-pointer shrink-0 overflow-hidden"
+          >
+            <span className="nl-theme-icon" data-active={isDay ? 'true' : 'false'}>
+              <Moon className="w-4 h-4 text-slate-200" />
+            </span>
+            <span className="nl-theme-icon" data-active={isDay ? 'false' : 'true'}>
+              <Sun className="w-4 h-4 text-amber-300" />
+            </span>
           </button>
         </div>
       </div>
@@ -459,7 +465,7 @@ export function DrivingHud({
         )}
 
         {/* Bottom-Right: Speedometer, Gear, RPM Bar & Nitrous */}
-        <div className="panel-surface rounded-lg px-4 py-3 min-w-[190px] sm:min-w-[220px] space-y-2">
+        <div className="panel-surface rounded-lg px-4 py-3 min-w-[190px] sm:min-w-[220px] space-y-2 ml-auto">
           <div className="flex items-end justify-between gap-4">
             <div className="leading-none">
               <div className="font-display text-4xl sm:text-5xl font-bold text-white tabular-nums tracking-tight" data-testid="hud-speed">

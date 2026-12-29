@@ -1,9 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Nightline Vesper City">
-  <rect width="64" height="64" rx="10" fill="#050811"/>
-  <rect x="10" y="26" width="7" height="22" fill="#22d3ee"/>
-  <rect x="20" y="16" width="7" height="32" fill="#e879f9"/>
-  <rect x="30" y="30" width="7" height="18" fill="#22d3ee"/>
-  <rect x="40" y="12" width="7" height="36" fill="#f59e0b"/>
-  <rect x="50" y="24" width="5" height="24" fill="#22d3ee"/>
-  <rect x="6" y="48" width="52" height="4" rx="1" fill="#22d3ee"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="NIGHTLINE">
+  <rect width="64" height="64" rx="14" fill="#050811" />
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="none" stroke="#1e293b" stroke-width="2" />
+  <polygon points="18,12 38,12 28,52 12,52" fill="#22d3ee" />
+  <polygon points="41,12 52,12 42,52 31,52" fill="#e879f9" />
 </svg>

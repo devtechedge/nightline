@@ -1,29 +1,53 @@
-# Security
+# Security Policy
 
-## Scope and threat model
+## Scope
 
-NIGHTLINE: VESPER CITY is a client-only 3D browser game. There is no server, user account system, authentication, database, or payment flow. Career progress, garage state, and settings are saved in the player's own `localStorage`; no player data leaves the browser.
+**NIGHTLINE: VESPER CITY** is a pure client-side 3D street racing game built with Next.js App Router, React, TypeScript, and Three.js. It runs entirely in the browser:
 
-| Surface | Assessment |
-|---------|-----------|
-| Authentication | Not applicable. No login or session tokens exist. |
-| Injection | No SQL, shell, or template injection surface. Imported save JSON is parsed defensively, validated, and migrated with safe defaults for missing or malformed fields. |
-| XSS | React renders all text; the UI does not use `dangerouslySetInnerHTML`. Three.js meshes and canvas textures consume only local constants and validated numeric or enumerated fields. |
-| CORS and remote calls | Zero runtime API calls. Google Fonts are fetched at build time for static CSS bundles, not at runtime. |
-| Secrets | No API keys are embedded or required. The legacy Gemini key placeholder is not used by the game and was removed. |
-| Payments | Not applicable. |
+- No backend database, server API routes, or external data collection endpoints
+- No user accounts, authentication flows, cookies, or session tokens
+- No server-side secrets, API keys, or third-party analytics scripts required at runtime
+- All player progress, vehicles, upgrades, vinyl liveries, and settings are stored locally in browser `localStorage`
 
-## Browser hardening
+## Controls in Place
 
-Production is served over HTTPS on Vercel with a Content Security Policy set in the deployment configuration: `default-src 'self'`, `script-src 'self' 'unsafe-inline'` (required by the Next.js runtime), `style-src 'self' 'unsafe-inline'` (React inline styles), `object-src 'none'`, `base-uri 'self'`, and `frame-ancestors 'none'`. Additional headers set `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and HSTS.
+### Save Import Validation
+Players can export and import JSON save files from the Settings modal. Imported data passes through `importSaveJson` and `validateAndMigrateSave` in `lib/game/storage.ts`:
 
-## Residual risks
+- Rejects malformed JSON without crashing or overwriting the active save
+- Clamps numeric fields (`cash`, `reputation`, `career.week`, vehicle `wins`, and `distanceKm`) to finite, non-negative bounds
+- Restricts `ownedVehicles` keys to known vehicle IDs defined in `lib/data/vehicles.ts`
+- Guarantees a valid starter vehicle fallback so corrupted saves never leave the app in an unplayable state
+- Caps imported vinyl decal arrays to 12 entries and truncates `playerName` to 28 characters
 
-- Client-side save data can be edited by the player. That is inherent to an offline single-player game; there is no competitive server authority.
-- Clearing browser storage resets progress. There is no account recovery path.
-- WebGL2 and Web Audio depend on browser support and device graphics drivers. A WebGL error boundary reports unsupported contexts instead of crashing the page.
-- `npm audit --omit=dev` reports 0 vulnerabilities as of 29 Dec 2026 after overriding transitive `postcss` to `^8.5.35` while staying on Next.js 15. Re-evaluate Next.js 16 when a full major migration is planned.
+### Browser Security Headers
+Deployment configuration in `vercel.json` sends strict HTTP response headers:
 
-## Reporting
+- `X-Content-Type-Options: nosniff`
+- `X-Frame-Options: DENY`
+- `Referrer-Policy: strict-origin-when-cross-origin`
+- `Permissions-Policy: camera=(), microphone=(), geolocation=()`
+- `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`
+- `Content-Security-Policy` restricting scripts, styles, fonts, images, and connections to same-origin (`'self'`) plus `data:` / `blob:` assets needed by WebGL procedural textures and audio synthesis (`'unsafe-inline'` is retained where required by Next.js App Router hydration scripts and inline style attributes)
 
-Open a GitHub issue with reproduction steps and the browser and OS version. Do not include private keys or personal data.
+### Dependency and Supply-Chain Hygiene
+- Automated weekly dependency updates are configured in `.github/dependabot.yml` for both `bun` and `github-actions`, grouping patch and minor updates while ignoring major version bumps for deliberate manual upgrades.
+- Continuous integration in `.github/workflows/ci.yml` installs with `--frozen-lockfile` and runs typecheck, unit tests, lint, and production build checks.
+
+## Accepted Residual Risks
+
+- **Local Save Integrity**: Because saves live in browser `localStorage`, users can manually edit their own cash, reputation, or unlocked vehicles in DevTools. There is no multiplayer mode, shared leaderboard, or monetary value tied to local saves.
+- **No Automated Runtime CSP Nonces**: Using a static `vercel.json` CSP with `'unsafe-inline'` avoids dynamic middleware latency for a pure client-side app; introducing user-generated HTML or remote scripts in the future would require moving to nonce-based CSP and strict HTML sanitization.
+- **Template Dependencies**: Starter workspace dependencies that are not imported by the game remain pinned in the lockfile until pruned in a dedicated maintenance PR.
+
+## Reporting a Vulnerability
+
+If you discover a security issue in this repository (such as an XSS vector, unsafe save-import handling, or a vulnerable transitive dependency), please open a private security advisory through GitHub Security Advisories on the repository rather than filing a public issue.
+
+Please include:
+
+1. A clear description of the issue and affected area
+2. Steps to reproduce or a minimal proof of concept
+3. Any suggested mitigation if known
+
+Reports will be reviewed and addressed on a best-effort basis.

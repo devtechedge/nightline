@@ -1,32 +1,71 @@
 import type { Metadata, Viewport } from 'next';
+import { Oxanium, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 
+const oxanium = Oxanium({
+  subsets: ['latin'],
+  weight: ['500', '600', '700'],
+  variable: '--font-oxanium',
+  display: 'swap',
+});
+
+const jakarta = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-jakarta',
+  display: 'swap',
+});
+
+const jetbrains = JetBrains_Mono({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-jetbrains',
+  display: 'swap',
+});
+
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://nightline-vesper-city.vercel.app';
+
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://nightline-vesper-city.vercel.app'),
+  metadataBase: new URL(siteUrl),
   title: 'NIGHTLINE: VESPER CITY',
   description:
-    'Original 3D open-world street racing game set across the six interconnected districts of Vesper City, featuring custom driving physics, police pursuits, drift, drag, extraction runs, and full garage customization.',
-  alternates: { canonical: '/' },
+    'Browser 3D open-world street racing game across six districts of Vesper City with sunny day, sunset, night, and rain modes, custom physics, police pursuits, and full garage tuning.',
+  alternates: {
+    canonical: '/',
+  },
   icons: {
-    icon: [{ url: '/favicon.svg', type: 'image/svg+xml' }, { url: '/favicon.ico', sizes: 'any' }],
+    icon: [
+      { url: '/favicon.svg', type: 'image/svg+xml' },
+      { url: '/favicon.ico' },
+    ],
   },
   openGraph: {
     title: 'NIGHTLINE: VESPER CITY',
     description:
-      'Race, drift, customize, and outrun the Vesper City Pursuit Unit across six interconnected nighttime districts.',
+      'Race, drift, tune, and outrun the Vesper City Pursuit Unit across six sunlit and night-lit districts in 3D.',
     type: 'website',
-    images: ['/social-preview.png'],
+    url: '/',
+    siteName: 'NIGHTLINE: VESPER CITY',
+    images: [
+      {
+        url: '/social-preview.png',
+        width: 1280,
+        height: 640,
+        alt: 'NIGHTLINE: VESPER CITY 3D open-world street racing game',
+      },
+    ],
   },
   twitter: {
     card: 'summary_large_image',
     title: 'NIGHTLINE: VESPER CITY',
     description:
-      'Original 3D open-world street racing game set across six interconnected nighttime districts.',
+      'Browser 3D open-world street racing game across six interconnected districts of Vesper City.',
+    images: ['/social-preview.png'],
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: '#050811',
+  themeColor: '#dce6f2',
   width: 'device-width',
   initialScale: 1,
   maximumScale: 1,
@@ -35,10 +74,19 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html
+      lang="en"
+      data-theme="light"
+      className={`${oxanium.variable} ${jakarta.variable} ${jetbrains.variable}`}
+      suppressHydrationWarning
+    >
+      <head>
+        {/* eslint-disable-next-line @next/next/no-sync-scripts */}
+        <script src="/theme-boot.js" />
+      </head>
       <body
         data-state="title"
-        className="bg-[#050811] text-slate-100 antialiased overflow-hidden select-none"
+        className="bg-[var(--nl-bg)] text-[var(--nl-ink)] antialiased overflow-hidden select-none"
         suppressHydrationWarning
       >
         {children}

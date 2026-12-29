@@ -162,9 +162,16 @@ export function NightlineApp() {
     else engine.setMode('paused');
   }, [screen]);
 
-  // Sync save changes (vehicle swaps, upgrades, weather, audio settings) to Three.js engine
+  // Sync save changes (vehicle swaps, upgrades, weather, audio settings) to Three.js engine & theme chrome
   useEffect(() => {
     engineRef.current?.syncSave(save, true);
+    const w = save.settings.weather;
+    const theme = w === 'clear-night' || w === 'light-rain' || w === 'heavy-rain' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'dark' ? '#050811' : '#dce6f2');
+    }
   }, [save]);
 
   // Enter / Space handshake on Title Screen
@@ -210,7 +217,7 @@ export function NightlineApp() {
 
   return (
     <WebGLErrorBoundary>
-      <main className="relative w-screen h-screen overflow-hidden bg-[#050811]">
+      <main className="relative w-screen h-screen overflow-hidden bg-[var(--nl-bg)]">
         {/* Isolated full-bleed WebGL Canvas container */}
         <div
           ref={mountRef}

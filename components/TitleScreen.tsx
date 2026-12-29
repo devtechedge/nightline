@@ -42,10 +42,10 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
 
       {/* Top Left Bespoke SVG Title Lockup + Minimal Utility Triggers */}
       <div className="relative z-10 flex items-start justify-between gap-2 sm:gap-6">
-        <div className="space-y-4 max-w-xl pointer-events-auto min-w-0">
+        <div className="space-y-3 sm:space-y-4 max-w-xl pointer-events-auto min-w-0">
           <svg
             viewBox="0 0 460 104"
-            className="w-[210px] sm:w-[360px] md:w-[460px] h-auto"
+            className="w-[172px] sm:w-[340px] md:w-[460px] max-w-full h-auto"
             role="img"
             aria-label="NIGHTLINE: VESPER CITY"
           >
@@ -78,12 +78,12 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
             </g>
           </svg>
 
-          <div className="flex flex-wrap items-center gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 pt-1">
             <button
               type="button"
               data-start="true"
               onClick={onStartDriving}
-              className="flex items-center gap-2.5 px-7 py-3 bg-cyan-400 text-slate-950 font-display font-bold text-base tracking-wider uppercase rounded hover:bg-cyan-300 active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center gap-2 px-5 sm:px-7 py-2.5 sm:py-3 bg-cyan-400 text-slate-950 font-display font-bold text-sm sm:text-base tracking-wider uppercase rounded hover:bg-cyan-300 active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               <Play className="w-4 h-4 fill-current" />
               Drive
@@ -91,7 +91,7 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
             <button
               type="button"
               onClick={onOpenGarage}
-              className="flex items-center gap-2 px-5 py-3 panel-surface text-slate-100 font-semibold text-sm tracking-wide uppercase rounded hover:border-cyan-400/60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center gap-1.5 sm:gap-2 px-4 sm:px-5 py-2.5 sm:py-3 panel-surface text-slate-100 font-semibold text-xs sm:text-sm tracking-wide uppercase rounded hover:border-cyan-400/60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Wrench className="w-4 h-4 text-cyan-400" />
               Garage
@@ -99,7 +99,7 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
             <button
               type="button"
               onClick={() => setScreen('career')}
-              className="flex items-center gap-2 px-5 py-3 panel-surface text-slate-100 font-semibold text-sm tracking-wide uppercase rounded hover:border-amber-400/60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center gap-1.5 sm:gap-2 px-4 sm:px-5 py-2.5 sm:py-3 panel-surface text-slate-100 font-semibold text-xs sm:text-sm tracking-wide uppercase rounded hover:border-amber-400/60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Trophy className="w-4 h-4 text-amber-400" />
               Career
@@ -107,22 +107,13 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
           </div>
         </div>
 
-        {/* Quiet Top-Right Utility Controls */}
-        <div className="relative z-10 flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
-          <button
-            type="button"
-            aria-label={isDay ? 'Switch to Night Mode' : 'Switch to Day Mode'}
-            title={isDay ? 'Switch to Night' : 'Switch to Sunny Day'}
-            onClick={() => updateSettings({ weather: isDay ? 'clear-night' : 'day' })}
-            className="p-2.5 panel-surface rounded text-amber-300 hover:text-amber-200 hover:border-amber-400/50 transition-colors cursor-pointer"
-          >
-            {isDay ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4 text-cyan-300" />}
-          </button>
+        {/* Quiet Top-Right Utility Controls (Theme toggle rightmost) */}
+        <div className="relative z-10 flex items-center gap-1 sm:gap-2 pointer-events-auto shrink-0 flex-none">
           <button
             type="button"
             aria-label="Open World Map"
             onClick={() => setScreen('map')}
-            className="p-2.5 panel-surface rounded text-slate-200 hover:text-cyan-300 hover:border-cyan-400/50 transition-colors cursor-pointer"
+            className="w-9 h-9 flex items-center justify-center panel-surface rounded text-slate-200 hover:text-cyan-300 hover:border-cyan-400/50 transition-colors cursor-pointer shrink-0"
           >
             <MapIcon className="w-4 h-4" />
           </button>
@@ -130,7 +121,7 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
             type="button"
             aria-label="Open Profile"
             onClick={() => setScreen('profile')}
-            className="p-2.5 panel-surface rounded text-slate-200 hover:text-cyan-300 hover:border-cyan-400/50 transition-colors cursor-pointer"
+            className="w-9 h-9 flex items-center justify-center panel-surface rounded text-slate-200 hover:text-cyan-300 hover:border-cyan-400/50 transition-colors cursor-pointer shrink-0"
           >
             <User className="w-4 h-4" />
           </button>
@@ -138,26 +129,41 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
             type="button"
             aria-label="Open Settings"
             onClick={() => setScreen('settings')}
-            className="p-2.5 panel-surface rounded text-slate-200 hover:text-cyan-300 hover:border-cyan-400/50 transition-colors cursor-pointer"
+            className="w-9 h-9 flex items-center justify-center panel-surface rounded text-slate-200 hover:text-cyan-300 hover:border-cyan-400/50 transition-colors cursor-pointer shrink-0"
           >
             <Settings className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            data-theme-toggle="true"
+            aria-label={isDay ? 'Switch to dark mode' : 'Switch to light mode'}
+            title={isDay ? 'Switch to dark mode (Night)' : 'Switch to light mode (Sunny Day)'}
+            onClick={() => updateSettings({ weather: isDay ? 'clear-night' : 'day' })}
+            className="relative w-9 h-9 flex items-center justify-center panel-surface rounded hover:border-cyan-400/50 transition-colors cursor-pointer shrink-0 overflow-hidden"
+          >
+            <span className="nl-theme-icon" data-active={isDay ? 'true' : 'false'}>
+              <Moon className="w-4 h-4 text-slate-200" />
+            </span>
+            <span className="nl-theme-icon" data-active={isDay ? 'false' : 'true'}>
+              <Sun className="w-4 h-4 text-amber-300" />
+            </span>
           </button>
         </div>
       </div>
 
       {/* Bottom Safe-Margin Bar: Active Build & Clean Control Hint */}
-      <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div className="pl-12 text-xs sm:text-sm text-slate-300 hud-text-shadow flex flex-wrap items-center gap-x-2.5 gap-y-1">
+      <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-2 sm:gap-3">
+        <div className="pl-0 sm:pl-10 text-xs sm:text-sm text-slate-100 hud-text-shadow flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span className="font-semibold text-white">{vehicle.name}</span>
-          <span aria-hidden="true" className="text-slate-500">·</span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
           <span className="font-mono-num text-cyan-300">Class {stats?.perfClass ?? 'D'} ({stats?.rating ?? 120})</span>
-          <span aria-hidden="true" className="text-slate-500">·</span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
           <span className="font-mono-num text-emerald-300">${save.cash.toLocaleString()}</span>
-          <span aria-hidden="true" className="text-slate-500">·</span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
           <span className="font-mono-num text-amber-300">Week {save.career.week}</span>
         </div>
 
-        <p className="hidden sm:block text-xs text-slate-300/90 hud-text-shadow tracking-wide">
+        <p className="hidden sm:block text-xs text-slate-200 hud-text-shadow tracking-wide">
           WASD / Arrows Drive · Space Handbrake · Shift Nitrous · C Camera · E Enter Event · P Pause
         </p>
       </div>
