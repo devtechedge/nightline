@@ -5,7 +5,8 @@ import {
   PoliceUnitState,
   VehiclePhysicsState,
 } from '@/lib/game/types';
-import { WORLD_HALF_SIZE } from '@/lib/data/districts';
+import { ROAD_GRID_LINES, WORLD_HALF_SIZE } from '@/lib/data/districts';
+import type { ColliderAABB } from '@/lib/game/physics';
 
 const STATE_CALLOUTS: Record<PoliceState, string> = {
   patrol: 'Sector clear. Units on routine patrol.',
@@ -17,6 +18,111 @@ const STATE_CALLOUTS: Record<PoliceState, string> = {
   lost: 'No visual contact. Stay out of sight.',
   cooldown: 'Cooldown active. Maintain distance to clear heat.',
 };
+
+/** Deterministic hash-based pseudo-random value in [0, 1). */
+function deterministicUnitRandom(seed: number): number {
+  let t = (seed + 0x6d2b79f5) | 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+/** Exact 2D segment vs AABB slab intersection test. */
+export function segmentIntersectsAABB(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  box: ColliderAABB,
+): boolean {
+  const dx = bx - ax;
+  const dz = bz - az;
+  let tmin = 0;
+  let tmax = 1;
+
+  if (Math.abs(dx) < 1e-6) {
+    if (ax < box.minX || ax > box.maxX) return false;
+  } else {
+    const inv = 1 / dx;
+    let t1 = (box.minX - ax) * inv;
+    let t2 = (box.maxX - ax) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return false;
+  }
+
+  if (Math.abs(dz) < 1e-6) {
+    if (az < box.minZ || az > box.maxZ) return false;
+  } else {
+    const inv = 1 / dz;
+    let t1 = (box.minZ - az) * inv;
+    let t2 = (box.maxZ - az) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return false;
+  }
+
+  return tmax >= tmin && tmax >= 0 && tmin <= 1;
+}
+
+/** Checks unobstructed 2D line of sight between two points against building AABBs. */
+export function hasLineOfSight(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  colliders?: readonly ColliderAABB[],
+): boolean {
+  if (!colliders || colliders.length === 0) return true;
+  for (let i = 0; i < colliders.length; i++) {
+    const box = colliders[i];
+    // Ignore short curbs/bollards/props — only tall structures occlude sightlines
+    if (box.height !== undefined && box.height < 4.5) continue;
+    if (segmentIntersectsAABB(ax, az, bx, bz, box)) return false;
+  }
+  return true;
+}
+
+/** Oriented bounding box check aligned to a spike strip's heading. */
+export function isPointInsideSpikeStripOBB(
+  px: number,
+  pz: number,
+  sx: number,
+  sz: number,
+  heading: number,
+  width: number,
+  halfLength = 1.65,
+): boolean {
+  const dx = px - sx;
+  const dz = pz - sz;
+  // Local forward axis matches vehicle convention: (-sin(h), -cos(h))
+  const fwdX = -Math.sin(heading);
+  const fwdZ = -Math.cos(heading);
+  const rightX = Math.cos(heading);
+  const rightZ = -Math.sin(heading);
+  const along = Math.abs(dx * fwdX + dz * fwdZ);
+  const across = Math.abs(dx * rightX + dz * rightZ);
+  return along <= halfLength && across <= width * 0.5;
+}
+
+function isPointInsideBuilding(x: number, z: number, pad: number, colliders?: readonly ColliderAABB[]): boolean {
+  if (!colliders) return false;
+  for (let i = 0; i < colliders.length; i++) {
+    const b = colliders[i];
+    if (x >= b.minX - pad && x <= b.maxX + pad && z >= b.minZ - pad && z <= b.maxZ + pad) return true;
+  }
+  return false;
+}
 
 export function createInitialPoliceSystem(): PoliceSystemState {
   return {
@@ -30,6 +136,9 @@ export function createInitialPoliceSystem(): PoliceSystemState {
     rewardMultiplier: 1.0,
     pursuitTimer: 0,
     pursuitBonusCash: 0,
+    breakerBonusCash: 0,
+    nextUnitId: 1,
+    suspicionTimer: 0,
     roadblockActive: false,
     lastCallout: STATE_CALLOUTS.patrol,
     units: [],
@@ -45,7 +154,7 @@ export function createInitialPoliceSystem(): PoliceSystemState {
 
 /**
  * Triggers a Pursuit Breaker structure collapse, disabling nearby police units
- * and awarding bonus pursuit cash.
+ * and preserving breaker bonus cash separately from time-based bonus cash.
  */
 export function triggerPursuitBreaker(
   police: PoliceSystemState,
@@ -67,7 +176,9 @@ export function triggerPursuitBreaker(
   }
   if (disabledCount > 0) {
     const bonus = disabledCount * 1500;
-    police.pursuitBonusCash += bonus;
+    police.breakerBonusCash = (police.breakerBonusCash ?? 0) + bonus;
+    police.pursuitBonusCash =
+      Math.round(police.pursuitTimer * (45 + police.heatLevel * 35)) + police.breakerBonusCash;
     police.cooldownProgress = Math.min(0.95, police.cooldownProgress + 0.25);
     police.lastCallout = `Pursuit Breaker! ${disabledCount} unit${disabledCount > 1 ? 's' : ''} disabled (+$${bonus.toLocaleString()}).`;
   }
@@ -79,7 +190,12 @@ export function addHeat(police: PoliceSystemState, amount: number): void {
   const nextHeat = Math.min(5, Math.floor(police.heatPoints / 85));
   if (nextHeat > police.heatLevel) {
     police.heatLevel = nextHeat;
-    if (police.overallState === 'patrol' || police.overallState === 'cooldown') {
+    police.suspicionTimer = 0;
+    if (
+      police.overallState === 'patrol' ||
+      police.overallState === 'cooldown' ||
+      police.overallState === 'suspicion'
+    ) {
       police.overallState = 'pursuit';
       police.lastCallout = `Heat Level ${nextHeat} escalated! ${STATE_CALLOUTS.pursuit}`;
     }
@@ -88,7 +204,7 @@ export function addHeat(police: PoliceSystemState, amount: number): void {
 }
 
 function desiredUnitCount(heatLevel: number): number {
-  if (heatLevel <= 0) return 1; // 1 ambient patrol cruiser
+  if (heatLevel <= 0) return 1;
   if (heatLevel === 1) return 1;
   if (heatLevel === 2) return 2;
   if (heatLevel === 3) return 3;
@@ -108,23 +224,50 @@ export function spawnPoliceUnitNear(
   playerZ: number,
   archetype: PoliceUnitState['archetype'],
   angleOffset: number,
+  playerHeading = 0,
+  colliders?: readonly ColliderAABB[],
+  rng: () => number = () => deterministicUnitRandom(id.length * 131 + angleOffset * 97),
 ): PoliceUnitState {
-  const dist = 110 + (angleOffset % 3) * 28;
-  const x = Math.max(-WORLD_HALF_SIZE + 40, Math.min(WORLD_HALF_SIZE - 40, playerX + Math.cos(angleOffset) * dist));
-  const z = Math.max(-WORLD_HALF_SIZE + 40, Math.min(WORLD_HALF_SIZE - 40, playerZ + Math.sin(angleOffset) * dist));
+  const fwdX = -Math.sin(playerHeading);
+  const fwdZ = -Math.cos(playerHeading);
+
+  // Pick nearest road-grid intersection outside direct forward sightline (or fallback around player)
+  let bestX = Math.max(-WORLD_HALF_SIZE + 40, Math.min(WORLD_HALF_SIZE - 40, playerX + Math.cos(angleOffset) * 125));
+  let bestZ = Math.max(-WORLD_HALF_SIZE + 40, Math.min(WORLD_HALF_SIZE - 40, playerZ + Math.sin(angleOffset) * 125));
+  let bestScore = Infinity;
+
+  for (const gx of ROAD_GRID_LINES) {
+    for (const gz of ROAD_GRID_LINES) {
+      const dx = gx - playerX;
+      const dz = gz - playerZ;
+      const d = Math.hypot(dx, dz);
+      if (d < 90 || d > 280) continue;
+      if (isPointInsideBuilding(gx, gz, 3.0, colliders)) continue;
+      const dotFwd = (dx * fwdX + dz * fwdZ) / Math.max(1, d);
+      // Prefer flanking / rear intersections instead of popping in directly ahead
+      const score = Math.abs(d - 145) + (dotFwd > 0.65 ? 90 : 0) + Math.abs(Math.atan2(dz, dx) - angleOffset) * 10;
+      if (score < bestScore) {
+        bestScore = score;
+        bestX = gx;
+        bestZ = gz;
+      }
+    }
+  }
+
   return {
     id,
     archetype,
-    x,
-    z,
+    x: bestX,
+    z: bestZ,
     vx: 0,
     vz: 0,
-    heading: Math.atan2(playerX - x, playerZ - z) + Math.PI,
+    heading: Math.atan2(-(playerX - bestX), -(playerZ - bestZ)),
     speedKmh: 0,
-    state: 'pursuit',
+    state: 'patrol',
     losTimer: 0,
     ramCooldown: 0,
-    sirenPhase: Math.random() * Math.PI * 2,
+    pitCooldown: 0,
+    sirenPhase: rng() * Math.PI * 2,
   };
 }
 
@@ -145,6 +288,8 @@ export function stepPoliceSystem(
   difficulty: DifficultyLevel,
   inActiveEvent: boolean,
   inCover = false,
+  colliders?: readonly ColliderAABB[],
+  rng?: () => number,
 ): PoliceStepResult {
   let busted = false;
   let escaped = false;
@@ -154,24 +299,39 @@ export function stepPoliceSystem(
   let spikeHit = false;
   let spikeWarning = false;
 
-  // Ambient speeding raises suspicion gently outside drag races
-  if (player.speedKmh > 215 && !inActiveEvent) {
-    addHeat(police, dt * 8);
+  const prng = rng ?? (() => deterministicUnitRandom((police.nextUnitId ?? 1) * 31 + Math.floor(police.pursuitTimer * 100)));
+
+  // Ambient speeding / reckless drifting raises suspicion before escalating to pursuit
+  if (police.heatLevel === 0 && !inActiveEvent) {
+    const reckless = player.speedKmh > 175 || (player.isDrifting && player.speedKmh > 70);
+    if (player.speedKmh > 215) {
+      addHeat(police, dt * 11);
+    } else if (reckless) {
+      police.suspicionTimer = Math.min(8, (police.suspicionTimer ?? 0) + dt);
+      addHeat(police, dt * 4.5);
+    } else {
+      police.suspicionTimer = Math.max(0, (police.suspicionTimer ?? 0) - dt * 1.4);
+    }
   } else if (player.speedKmh > 165 && police.heatLevel > 0) {
     police.heatPoints = Math.min(500, police.heatPoints + dt * 3.5);
   }
 
-  // Ensure appropriate unit count
+  // Ensure appropriate unit count with monotonic collision-free IDs
   const targetUnits = desiredUnitCount(police.heatLevel);
   while (police.units.length < targetUnits) {
     const idx = police.units.length;
+    const seq = police.nextUnitId ?? 1;
+    police.nextUnitId = seq + 1;
     police.units.push(
       spawnPoliceUnitNear(
-        `vpd-${idx}-${Date.now() % 1000}`,
+        `vpd-${seq}`,
         player.x,
         player.z,
         pickArchetype(idx, police.heatLevel),
-        idx * 1.4 + 0.4,
+        idx * 1.45 + 0.4,
+        player.heading,
+        colliders,
+        prng,
       ),
     );
   }
@@ -186,7 +346,8 @@ export function stepPoliceSystem(
 
   const isChasing = police.heatLevel >= 1;
   police.activeUnits = isChasing ? police.units.length : 0;
-  police.roadblockActive = police.heatLevel >= 3 && (police.overallState === 'pursuit' || police.overallState === 'intercept');
+  police.roadblockActive =
+    police.heatLevel >= 3 && (police.overallState === 'pursuit' || police.overallState === 'intercept');
 
   for (let i = 0; i < police.units.length; i++) {
     const unit = police.units[i];
@@ -206,24 +367,29 @@ export function stepPoliceSystem(
     const dist = Math.hypot(dx, dz);
     closestDist = Math.min(closestDist, dist);
 
-    // Determine tactical target offset so units flank instead of conga-lining
+    const clearSight = dist < 115 && hasLineOfSight(unit.x, unit.z, player.x, player.z, colliders);
+
+    // Tactical target offset so units flank instead of conga-lining
     const flankSide = i % 2 === 0 ? 1 : -1;
     const leadSec = unit.archetype === 'phantom' ? 0.65 : unit.archetype === 'interceptor' ? 0.4 : 0.15;
     let targetX = player.x + player.vx * leadSec;
     let targetZ = player.z + player.vz * leadSec;
 
     if (!isChasing) {
-      // Routine patrol loop near center avenues
-      const patrolAngle = (unit.sirenPhase * 0.04 + i * 2.1);
-      targetX = Math.cos(patrolAngle) * 240;
-      targetZ = Math.sin(patrolAngle) * 240;
-      unit.state = 'patrol';
-    } else if (dist < 105) {
+      if ((police.suspicionTimer ?? 0) > 0.4 && dist < 140) {
+        unit.state = 'suspicion';
+      } else {
+        // Routine patrol loop near grid avenues
+        const patrolAngle = unit.sirenPhase * 0.04 + i * 2.1;
+        targetX = Math.cos(patrolAngle) * 240;
+        targetZ = Math.sin(patrolAngle) * 240;
+        unit.state = 'patrol';
+      }
+    } else if (clearSight) {
       anyCloseVisual = true;
       unit.losTimer = 0;
       if (dist < 18) anyVeryClose = true;
       if (police.heatLevel >= 3 && i > 0) {
-        // Flank left/right to box the player in
         const pRightX = Math.cos(player.heading);
         const pRightZ = -Math.sin(player.heading);
         targetX += pRightX * flankSide * (dist < 32 ? 3.5 : 8);
@@ -235,20 +401,65 @@ export function stepPoliceSystem(
     } else {
       unit.losTimer += dt;
       unit.state = unit.losTimer < 4 ? 'investigation' : 'search';
+      // Route via nearest road-grid corridor when sightline is blocked
+      let nearLineX = ROAD_GRID_LINES[0];
+      let nearLineZ = ROAD_GRID_LINES[0];
+      for (const line of ROAD_GRID_LINES) {
+        if (Math.abs(unit.x - line) < Math.abs(unit.x - nearLineX)) nearLineX = line;
+        if (Math.abs(unit.z - line) < Math.abs(unit.z - nearLineZ)) nearLineZ = line;
+      }
+      if (Math.abs(unit.x - nearLineX) < Math.abs(unit.z - nearLineZ)) {
+        targetX = nearLineX;
+      } else {
+        targetZ = nearLineZ;
+      }
     }
 
-    // Steering & pursuit speed scaled by archetype & heat
+    // Boid-style unit-to-unit lateral separation so cruisers never stack
+    let sepX = 0;
+    let sepZ = 0;
+    for (let j = 0; j < police.units.length; j++) {
+      if (i === j) continue;
+      const other = police.units[j];
+      const sdx = unit.x - other.x;
+      const sdz = unit.z - other.z;
+      const sDist = Math.hypot(sdx, sdz);
+      if (sDist > 0.01 && sDist < 10.5) {
+        const push = (10.5 - sDist) / 10.5;
+        sepX += (sdx / sDist) * push * 14;
+        sepZ += (sdz / sDist) * push * 14;
+      }
+    }
+
     const archTopKmh =
       unit.archetype === 'phantom' ? 305 : unit.archetype === 'enforcer' ? 235 : 268;
     const desiredSpeedMs = isChasing
-      ? Math.min((archTopKmh / 3.6) * diffScale, (130 + police.heatLevel * 28) / 3.6 * diffScale)
+      ? Math.min((archTopKmh / 3.6) * diffScale, ((130 + police.heatLevel * 28) / 3.6) * diffScale)
       : 16;
 
-    const toTargetX = targetX - unit.x;
-    const toTargetZ = targetZ - unit.z;
+    const toTargetX = targetX - unit.x + sepX;
+    const toTargetZ = targetZ - unit.z + sepZ;
     const toDist = Math.max(0.01, Math.hypot(toTargetX, toTargetZ));
-    const dirX = toTargetX / toDist;
-    const dirZ = toTargetZ / toDist;
+    let dirX = toTargetX / toDist;
+    let dirZ = toTargetZ / toDist;
+
+    // Local forward obstacle avoidance check against building colliders
+    if (colliders && colliders.length > 0) {
+      const lookX = unit.x + dirX * 14;
+      const lookZ = unit.z + dirZ * 14;
+      if (isPointInsideBuilding(lookX, lookZ, 2.2, colliders)) {
+        const leftX = -dirZ;
+        const leftZ = dirX;
+        const leftBlocked = isPointInsideBuilding(unit.x + leftX * 12, unit.z + leftZ * 12, 2.0, colliders);
+        if (leftBlocked) {
+          dirX = dirZ;
+          dirZ = -toTargetX / toDist;
+        } else {
+          dirX = leftX;
+          dirZ = leftZ;
+        }
+      }
+    }
 
     const targetHeading = Math.atan2(-dirX, -dirZ);
     let deltaAngle = targetHeading - unit.heading;
@@ -261,8 +472,25 @@ export function stepPoliceSystem(
     const accel = isChasing ? 24 * diffScale : 10;
     unit.vx += (fwdX * desiredSpeedMs - unit.vx) * Math.min(1, dt * (accel / Math.max(10, desiredSpeedMs)));
     unit.vz += (fwdZ * desiredSpeedMs - unit.vz) * Math.min(1, dt * (accel / Math.max(10, desiredSpeedMs)));
-    unit.x += unit.vx * dt;
-    unit.z += unit.vz * dt;
+    const nextX = unit.x + unit.vx * dt;
+    const nextZ = unit.z + unit.vz * dt;
+
+    // Push unit cleanly outside buildings if corner clipping occurs
+    if (colliders && isPointInsideBuilding(nextX, nextZ, 1.4, colliders)) {
+      if (!isPointInsideBuilding(nextX, unit.z, 1.4, colliders)) {
+        unit.x = nextX;
+        unit.vz *= -0.3;
+      } else if (!isPointInsideBuilding(unit.x, nextZ, 1.4, colliders)) {
+        unit.z = nextZ;
+        unit.vx *= -0.3;
+      } else {
+        unit.vx *= -0.4;
+        unit.vz *= -0.4;
+      }
+    } else {
+      unit.x = nextX;
+      unit.z = nextZ;
+    }
     unit.speedKmh = Math.hypot(unit.vx, unit.vz) * 3.6;
 
     // Physical ram collision with player
@@ -275,7 +503,6 @@ export function stepPoliceSystem(
       player.x += nx * (3.6 - dist);
       player.z += nz * (3.6 - dist);
       player.damage = Math.min(1, player.damage + (unit.archetype === 'enforcer' ? 0.06 : 0.035));
-      // Enforcer/Interceptor PIT spin torque on rear quarter hits
       if (police.heatLevel >= 2 && (unit.pitCooldown ?? 0) <= 0 && player.speedKmh > 70) {
         player.spinTorque = Math.max(-2.2, Math.min(2.2, (player.spinTorque ?? 0) + (i % 2 === 0 ? 1.4 : -1.4)));
         unit.pitCooldown = 4.2;
@@ -289,7 +516,7 @@ export function stepPoliceSystem(
     }
   }
 
-  // Overhead Pursuit Chopper at Heat 5 (or Heat 4 high pursuit)
+  // Overhead Pursuit Chopper at Heat 4+
   if (police.heatLevel >= 4 && (police.overallState === 'pursuit' || police.overallState === 'intercept')) {
     police.chopperActive = true;
     const prevAngle = Math.atan2((police.chopperZ ?? player.z) - player.z, (police.chopperX ?? player.x) - player.x);
@@ -310,8 +537,10 @@ export function stepPoliceSystem(
     if (!last || Math.hypot(last.x - player.x, last.z - player.z) > 160) {
       const fwdX = -Math.sin(player.heading);
       const fwdZ = -Math.cos(player.heading);
+      const seq = police.nextUnitId ?? 1;
+      police.nextUnitId = seq + 1;
       strips.push({
-        id: `spike-${Math.floor(police.pursuitTimer * 10)}`,
+        id: `spike-${seq}`,
         x: player.x + fwdX * 135,
         z: player.z + fwdZ * 135,
         heading: player.heading,
@@ -328,11 +557,15 @@ export function stepPoliceSystem(
     st.ttl -= dt;
     const d = Math.hypot(player.x - st.x, player.z - st.z);
     if (d < 55 && st.active && !st.triggered) spikeWarning = true;
-    if (d < st.width * 0.52 && st.active && !st.triggered) {
+    if (
+      st.active &&
+      !st.triggered &&
+      isPointInsideSpikeStripOBB(player.x, player.z, st.x, st.z, st.heading, st.width)
+    ) {
       st.triggered = true;
       st.active = false;
       player.tirePunctureTimer = 6.5;
-      player.spinTorque = (player.spinTorque ?? 0) + (Math.random() > 0.5 ? 1.15 : -1.15);
+      player.spinTorque = (player.spinTorque ?? 0) + (prng() > 0.5 ? 1.15 : -1.15);
       spikeHit = true;
       police.lastCallout = 'Tire punctured by spike strip! Limping until seal engages.';
     }
@@ -341,10 +574,11 @@ export function stepPoliceSystem(
     }
   }
 
-  // Pursuit state machine transitions
+  // Pursuit state machine transitions (preserves breakerBonusCash!)
   if (police.heatLevel > 0) {
     police.pursuitTimer += dt;
-    police.pursuitBonusCash = Math.round(police.pursuitTimer * (45 + police.heatLevel * 35));
+    const timeBonus = Math.round(police.pursuitTimer * (45 + police.heatLevel * 35));
+    police.pursuitBonusCash = timeBonus + (police.breakerBonusCash ?? 0);
 
     if (anyCloseVisual) {
       police.cooldownProgress = Math.max(0, police.cooldownProgress - dt * (inCover ? 0.12 : 0.4));
@@ -353,8 +587,13 @@ export function stepPoliceSystem(
     } else if (closestDist > 120 || inCover) {
       police.overallState = police.cooldownProgress > 0.25 ? 'cooldown' : 'lost';
       const coverBonus = inCover ? 1.75 : 1.0;
-      police.cooldownProgress = Math.min(1, police.cooldownProgress + dt * Math.max(0.06, (0.14 - police.heatLevel * 0.01)) * coverBonus);
-      police.lastCallout = inCover ? 'Out of line of sight in cover. Cooldown accelerated.' : STATE_CALLOUTS[police.overallState];
+      police.cooldownProgress = Math.min(
+        1,
+        police.cooldownProgress + dt * Math.max(0.06, 0.14 - police.heatLevel * 0.01) * coverBonus,
+      );
+      police.lastCallout = inCover
+        ? 'Out of line of sight in cover. Cooldown accelerated.'
+        : STATE_CALLOUTS[police.overallState];
 
       if (police.cooldownProgress >= 1) {
         escaped = true;
@@ -366,6 +605,7 @@ export function stepPoliceSystem(
         police.bustedProgress = 0;
         police.pursuitTimer = 0;
         police.pursuitBonusCash = 0;
+        police.breakerBonusCash = 0;
         police.overallState = 'patrol';
         police.lastCallout = `Pursuit evaded! +$${escapeBonusCash.toLocaleString()} escape bonus.`;
       }
@@ -374,7 +614,6 @@ export function stepPoliceSystem(
       police.lastCallout = STATE_CALLOUTS.search;
     }
 
-    // Busted check when pinned at low speed next to police
     if (anyVeryClose && player.speedKmh < 24) {
       police.bustedProgress = Math.min(1, police.bustedProgress + dt * (0.28 + police.heatLevel * 0.04));
       if (police.bustedProgress >= 1) {
@@ -386,6 +625,7 @@ export function stepPoliceSystem(
         police.cooldownProgress = 0;
         police.pursuitTimer = 0;
         police.pursuitBonusCash = 0;
+        police.breakerBonusCash = 0;
         police.overallState = 'patrol';
         police.lastCallout = 'Busted! Vehicle towed to impound.';
       }
@@ -393,14 +633,14 @@ export function stepPoliceSystem(
       police.bustedProgress = Math.max(0, police.bustedProgress - dt * 0.35);
     }
 
-    // Escape probability indicator (0..100)
     const distFactor = Math.min(1, Math.max(0, (closestDist - 25) / 140));
     const speedFactor = Math.min(1, player.speedKmh / 240);
     police.escapeProbability = Math.round(
-      Math.max(5, Math.min(99, (distFactor * 60 + speedFactor * 35 + police.cooldownProgress * 30) - police.heatLevel * 5)),
+      Math.max(5, Math.min(99, distFactor * 60 + speedFactor * 35 + police.cooldownProgress * 30 - police.heatLevel * 5)),
     );
   } else {
-    police.overallState = 'patrol';
+    police.overallState = (police.suspicionTimer ?? 0) > 0.4 ? 'suspicion' : 'patrol';
+    police.lastCallout = STATE_CALLOUTS[police.overallState];
     police.escapeProbability = 100;
     police.bustedProgress = 0;
     police.cooldownProgress = 0;

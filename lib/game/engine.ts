@@ -38,7 +38,7 @@ import {
 } from '@/lib/game/police';
 import { AiRacerState, createAiRacer, stepAiRacer } from '@/lib/game/ai';
 import { buildVesperCity, CityBuildResult } from '@/lib/game/cityBuilder';
-import { buildVehicleMesh, VehicleRig } from '@/lib/game/vehicleMesh';
+import { buildVehicleMesh, clearVehicleTextureCaches, VehicleRig } from '@/lib/game/vehicleMesh';
 import { createGarageFloorTexture } from '@/lib/game/textures';
 import { InputManager, VirtualTouchInput } from '@/lib/game/input';
 import { AudioEngine } from '@/lib/game/audio';
@@ -144,6 +144,7 @@ export class NightlineEngine {
   private distSaveTimer = 0;
   private lastSavedDistM = 0;
   private hitStopTimer = 0;
+  private thunderTimer = 14;
   private disposed = false;
 
   // Frame interpolation state (120Hz physics -> smooth render)
@@ -1234,7 +1235,8 @@ export class NightlineEngine {
       this.playerRig.root.rotation.y = heading;
       this.camSys.updateTitleShowcase(dt, this.elapsedSec, carX, carZ, heading);
       this.trafficSys.update(dt, this.physics, false);
-      this.city.updatePedestrians(dt, this.elapsedSec);
+      this.city.updatePedestrians(dt, this.elapsedSec, carX, carZ);
+      this.city.updateTrafficSignals(this.elapsedSec);
       this.envSys.update(dt, this.elapsedSec, carX, carZ, this.rendererSys.bloomPass);
       this.rendererSys.render();
       this.scheduleNextFrame();
@@ -1625,14 +1627,35 @@ export class NightlineEngine {
       }
     }
 
-    // AI racers (with toggleable fair rubber-banding)
+    // AI racers (with toggleable fair rubber-banding + player/police/traffic/building awareness)
     if (this.activeEvent && this.activeEvent.type !== 'drag' && this.eventCountdown <= 0) {
       const cpLen = Math.max(1, this.activeEvent.checkpoints.length);
-      const cpNow = this.activeEvent.checkpoints[this.playerCheckpoint % cpLen];
-      const distPlayer = cpNow ? Math.hypot(this.physics.x - cpNow.x, this.physics.z - cpNow.z) : 0;
-      const playerProgress = (this.playerLap - 1) * cpLen + this.playerCheckpoint - distPlayer * 0.002;
+      const pIdx = this.playerCheckpoint % cpLen;
+      const cpNow = this.activeEvent.checkpoints[pIdx];
+      const cpPrev =
+        this.playerCheckpoint === 0 && this.playerLap === 1
+          ? this.activeEvent.startPos
+          : this.activeEvent.checkpoints[(pIdx - 1 + cpLen) % cpLen];
+      const segDx = cpNow ? cpNow.x - cpPrev.x : 0;
+      const segDz = cpNow ? cpNow.z - cpPrev.z : 0;
+      const segLenSq = segDx * segDx + segDz * segDz;
+      const pT =
+        segLenSq > 1
+          ? Math.max(0, Math.min(1, ((this.physics.x - cpPrev.x) * segDx + (this.physics.z - cpPrev.z) * segDz) / segLenSq))
+          : 0;
+      const playerProgress = (this.playerLap - 1) * cpLen + this.playerCheckpoint + pT;
       const isLapRace = this.activeEvent.type === 'circuit' || this.activeEvent.type === 'rival';
+
+      const sharedHazards: { x: number; z: number }[] = [];
+      for (const u of this.police.units) sharedHazards.push({ x: u.x, z: u.z });
+      for (const tc of this.trafficSys.cars) {
+        if (Math.hypot(tc.x - this.physics.x, tc.z - this.physics.z) < 160) {
+          sharedHazards.push({ x: tc.x, z: tc.z });
+        }
+      }
+
       for (const r of this.aiRacers) {
+        const localColliders = this.colliderGrid.query(r.x, r.z, 26);
         stepAiRacer(
           r,
           this.activeEvent.checkpoints,
@@ -1645,6 +1668,11 @@ export class NightlineEngine {
           this.aiRacers,
           this.activeEvent.startPos,
           this.save.settings.rubberBanding ?? true,
+          {
+            playerPos: { x: this.physics.x, z: this.physics.z },
+            hazards: sharedHazards,
+            colliders: localColliders,
+          },
         );
         const dx = this.physics.x - r.x;
         const dz = this.physics.z - r.z;
@@ -1675,6 +1703,7 @@ export class NightlineEngine {
       this.save.settings.difficulty,
       Boolean(this.activeEvent && this.activeEvent.type !== 'interception' && this.activeEvent.type !== 'extraction'),
       inCover,
+      this.city.colliders,
     );
     this.spikeWarning = polRes.spikeWarning;
     if (polRes.spikeHit) {
@@ -1752,7 +1781,17 @@ export class NightlineEngine {
     this.syncPlayerVisuals(renderX, renderY, renderZ, renderHeading);
     this.syncPoliceVisuals();
     this.syncAiVisuals();
-    this.city.updatePedestrians(simDt, this.elapsedSec);
+    this.city.updatePedestrians(simDt, this.elapsedSec, renderX, renderZ);
+    this.city.updateTrafficSignals(this.elapsedSec);
+    if (this.save.settings.weather === 'heavy-rain') {
+      this.thunderTimer -= simDt;
+      if (this.thunderTimer <= 0) {
+        this.audio.playThunder();
+        this.thunderTimer = 14 + Math.random() * 12;
+      }
+    } else {
+      this.thunderTimer = 14;
+    }
     this.particleSys.update(
       simDt,
       this.camSys.camera.quaternion,
@@ -2072,6 +2111,7 @@ export class NightlineEngine {
       fl.visible = this.physics.nitrousActive || this.physics.shiftCooldown > 0.08;
       if (fl.visible) fl.scale.set(1, 0.85 + Math.random() * 0.6, 1);
     }
+    r.setDamageLevel?.(this.physics.damage);
 
     // Tire smoke / wet spray / gravel dust + persistent skidmarks
     const surf = this.physics.surface;
@@ -2191,7 +2231,7 @@ export class NightlineEngine {
       const rig = this.aiRigs.get(r.id);
       if (!rig) continue;
       rig.root.position.set(r.x, 0, r.z);
-      rig.root.rotation.y = r.heading;
+      rig.root.rotation.y = r.heading + (r.driftVisualYaw ?? 0);
       for (const w of rig.wheels) w.rotation.x = -r.wheelSpin;
     }
   }
@@ -2429,6 +2469,7 @@ export class NightlineEngine {
     this.playerRig?.dispose();
     this.garageRig?.dispose();
     this.city?.dispose();
+    clearVehicleTextureCaches();
     this.garageFloorTex?.dispose();
     this.envSys?.dispose();
     this.rendererSys?.dispose();

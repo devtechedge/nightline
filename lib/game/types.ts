@@ -414,6 +414,9 @@ export interface PoliceSystemState {
   rewardMultiplier: number; // 1..4.5
   pursuitTimer: number;
   pursuitBonusCash: number;
+  breakerBonusCash?: number;
+  nextUnitId?: number;
+  suspicionTimer?: number;
   roadblockActive: boolean;
   lastCallout: string;
   units: PoliceUnitState[];

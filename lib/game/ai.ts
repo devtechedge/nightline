@@ -1,5 +1,6 @@
 import { DifficultyLevel, RivalPersonality, Vector2 } from '@/lib/game/types';
 import { ROAD_WIDTH } from '@/lib/data/districts';
+import type { ColliderAABB } from '@/lib/game/physics';
 
 export interface AiRacerState {
   id: string;
@@ -23,6 +24,23 @@ export interface AiRacerState {
   laneOffset: number;
   wheelSpin: number;
   wobblePhase: number;
+  driftVisualYaw?: number; // extra rear slip angle yaw for drift personality visuals
+}
+
+export interface AiAwarenessContext {
+  playerPos?: Vector2;
+  hazards?: readonly Vector2[]; // police cruisers / ambient traffic positions
+  colliders?: readonly ColliderAABB[];
+}
+
+function deterministicSeedPhase(id: string, laneOffset: number): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  h ^= Math.round(laneOffset * 100);
+  return ((h >>> 0) % 6283) / 1000;
 }
 
 export function createAiRacer(
@@ -38,6 +56,7 @@ export function createAiRacer(
   maxSpeedKmh: number,
   skill: number,
   laneOffset: number,
+  seedPhase?: number,
 ): AiRacerState {
   return {
     id,
@@ -60,7 +79,8 @@ export function createAiRacer(
     finishTime: 0,
     laneOffset: Math.max(-5.5, Math.min(5.5, laneOffset)),
     wheelSpin: 0,
-    wobblePhase: Math.random() * Math.PI * 2,
+    wobblePhase: seedPhase ?? deterministicSeedPhase(id, laneOffset),
+    driftVisualYaw: 0,
   };
 }
 
@@ -95,6 +115,44 @@ function clampToRoadCorridor(
   return { x, z };
 }
 
+function pushOutOfColliders(
+  x: number,
+  z: number,
+  radius: number,
+  colliders?: readonly ColliderAABB[],
+): { x: number; z: number; hit: boolean } {
+  if (!colliders || colliders.length === 0) return { x, z, hit: false };
+  let ox = x;
+  let oz = z;
+  let hit = false;
+  for (let i = 0; i < colliders.length; i++) {
+    const b = colliders[i];
+    const cx = Math.max(b.minX, Math.min(ox, b.maxX));
+    const cz = Math.max(b.minZ, Math.min(oz, b.maxZ));
+    const dx = ox - cx;
+    const dz = oz - cz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq >= radius * radius) continue;
+    hit = true;
+    const d = Math.sqrt(dSq);
+    if (d > 0.001) {
+      ox += (dx / d) * (radius - d);
+      oz += (dz / d) * (radius - d);
+    } else {
+      const left = ox - b.minX;
+      const right = b.maxX - ox;
+      const top = oz - b.minZ;
+      const bottom = b.maxZ - oz;
+      const m = Math.min(left, right, top, bottom);
+      if (m === left) ox = b.minX - radius;
+      else if (m === right) ox = b.maxX + radius;
+      else if (m === top) oz = b.minZ - radius;
+      else oz = b.maxZ + radius;
+    }
+  }
+  return { x: ox, z: oz, hit };
+}
+
 export function stepAiRacer(
   racer: AiRacerState,
   checkpoints: Vector2[],
@@ -107,6 +165,7 @@ export function stepAiRacer(
   peers?: AiRacerState[],
   startPos?: Vector2,
   rubberBanding = true,
+  awareness?: AiAwarenessContext,
 ): void {
   if (racer.finished || checkpoints.length === 0) {
     racer.vx *= Math.exp(-3.2 * dt);
@@ -114,6 +173,7 @@ export function stepAiRacer(
     racer.x += racer.vx * dt;
     racer.z += racer.vz * dt;
     racer.speedKmh = Math.hypot(racer.vx, racer.vz) * 3.6;
+    racer.driftVisualYaw = (racer.driftVisualYaw ?? 0) * Math.exp(-6 * dt);
     return;
   }
 
@@ -137,11 +197,10 @@ export function stepAiRacer(
   const perpX = -segDirZ;
   const perpZ = segDirX;
 
-  // Progress along current road segment [0..1]
   const tAlong = ((racer.x - prevCp.x) * segDirX + (racer.z - prevCp.z) * segDirZ) / segLen;
+  const clampedT = Math.max(0, Math.min(1, tAlong));
   const distToCp = Math.hypot(cp.x - racer.x, cp.z - racer.z);
 
-  // Subtle racing line lateral offset strictly within the asphalt lane width
   let desiredLane =
     racer.personality === 'unpredictable'
       ? Math.sin(racer.wobblePhase) * 3.2
@@ -149,26 +208,54 @@ export function stepAiRacer(
         ? racer.laneOffset * 0.45
         : racer.laneOffset;
 
-  // Gentle peer separation so AI racers battle wheel-to-wheel without overlapping
+  // Peer separation so AI racers battle wheel-to-wheel without overlapping
   if (peers) {
     for (const p of peers) {
       if (p.id === racer.id || p.finished) continue;
       const pdx = racer.x - p.x;
       const pdz = racer.z - p.z;
       const pDist = Math.hypot(pdx, pdz);
-      if (pDist > 0.01 && pDist < 5.2) {
-        const push = (pdx * perpX + pdz * perpZ >= 0 ? 1 : -1) * (5.2 - pDist) * 0.55;
+      if (pDist > 0.01 && pDist < 5.4) {
+        const push = (pdx * perpX + pdz * perpZ >= 0 ? 1 : -1) * (5.4 - pDist) * 0.58;
         desiredLane += push;
       }
     }
   }
+
+  // Player awareness: avoid blindly rear-ending the player while racing aggressively
+  if (awareness?.playerPos) {
+    const px = racer.x - awareness.playerPos.x;
+    const pz = racer.z - awareness.playerPos.z;
+    const pDist = Math.hypot(px, pz);
+    const aheadDot = (-px * segDirX - pz * segDirZ) / Math.max(0.1, pDist);
+    if (pDist > 0.01 && pDist < 12 && aheadDot > 0.25) {
+      const side = px * perpX + pz * perpZ >= 0 ? 1 : -1;
+      desiredLane += side * (12 - pDist) * 0.48;
+    }
+  }
+
+  // Police / ambient traffic hazard weaving
+  if (awareness?.hazards) {
+    for (let i = 0; i < awareness.hazards.length; i++) {
+      const h = awareness.hazards[i];
+      const hx = racer.x - h.x;
+      const hz = racer.z - h.z;
+      const hDist = Math.hypot(hx, hz);
+      const aheadDot = (-hx * segDirX - hz * segDirZ) / Math.max(0.1, hDist);
+      if (hDist > 0.01 && hDist < 16 && aheadDot > 0.3) {
+        const side = hx * perpX + hz * perpZ >= 0 ? 1 : -1;
+        desiredLane += side * (16 - hDist) * 0.42;
+      }
+    }
+  }
+
   desiredLane = Math.max(-5.8, Math.min(5.8, desiredLane));
 
-  // Pure-pursuit look-ahead target strictly along the road corridor (fillets smoothly around corners)
+  // Pure-pursuit look-ahead along road corridor
   const lookAheadDist = Math.max(16, Math.min(34, (racer.speedKmh / 3.6) * 0.55 + 12));
   let aimX: number;
   let aimZ: number;
-  const distRemaining = Math.max(0, (1 - Math.max(0, tAlong)) * segLen);
+  const distRemaining = Math.max(0, (1 - clampedT) * segLen);
 
   if (nextCp && distRemaining < lookAheadDist) {
     const overshoot = lookAheadDist - distRemaining;
@@ -179,12 +266,11 @@ export function stepAiRacer(
     const nDirZ = nDZ / nLen;
     const nPerpX = -nDirZ;
     const nPerpZ = nDirX;
-    // Start smoothly rounding onto the next road centerline right at the intersection
     const blend = Math.min(1, overshoot / nLen);
     aimX = cp.x + nDirX * (overshoot * (1 - blend * 0.1)) + nPerpX * (desiredLane * 0.4);
     aimZ = cp.z + nDirZ * (overshoot * (1 - blend * 0.1)) + nPerpZ * (desiredLane * 0.4);
   } else {
-    const tAim = Math.min(1, Math.max(0, tAlong) + lookAheadDist / segLen);
+    const tAim = Math.min(1, clampedT + lookAheadDist / segLen);
     aimX = prevCp.x + segDirX * (tAim * segLen) + perpX * desiredLane;
     aimZ = prevCp.z + segDirZ * (tAim * segLen) + perpZ * desiredLane;
   }
@@ -195,7 +281,16 @@ export function stepAiRacer(
   const turnStep = Math.max(-maxTurnRate * dt, Math.min(maxTurnRate * dt, deltaAngle * 6.5 * dt));
   racer.heading = normalizeAngle(racer.heading + turnStep);
 
-  // Realistic corner braking anticipation (slows down smoothly 95m ahead of 90-degree intersections!)
+  // Genuine drift personality rear slip-angle yaw & countersteer feel on corners
+  const isCornering = Math.abs(deltaAngle) > 0.14 && racer.speedKmh > 65;
+  const targetDriftYaw =
+    racer.personality === 'drift' && isCornering
+      ? Math.max(-0.42, Math.min(0.42, deltaAngle * 1.15))
+      : 0;
+  racer.driftVisualYaw =
+    (racer.driftVisualYaw ?? 0) + (targetDriftYaw - (racer.driftVisualYaw ?? 0)) * Math.min(1, dt * 6.5);
+
+  // Corner braking anticipation
   let targetSpeedFactor = 1.0;
   if (nextCp && distToCp < 98) {
     const nDX = nextCp.x - cp.x;
@@ -203,25 +298,23 @@ export function stepAiRacer(
     const nLen = Math.max(1, Math.hypot(nDX, nDZ));
     const dot = (segDirX * nDX + segDirZ * nDZ) / nLen;
     if (dot < 0.72) {
-      // Sharp corner (e.g. 90-degree city turn -> dot ~ 0): brake down realistically!
       const severity = Math.max(0, Math.min(1, (0.75 - dot) / 0.95));
       const proximity = 1 - Math.max(0, Math.min(1, (distToCp - 14) / 84));
-      const cornerSpeedFloor = racer.personality === 'aggressive' ? 0.42 : 0.36;
+      const cornerSpeedFloor = racer.personality === 'aggressive' ? 0.42 : racer.personality === 'drift' ? 0.4 : 0.36;
       targetSpeedFactor = Math.max(cornerSpeedFloor, 1 - severity * proximity * (1 - cornerSpeedFloor));
     }
   }
 
-  // Also slow down if heading isn't lined up with the road yet
   const alignFactor = Math.max(0.45, 1 - Math.min(0.55, Math.abs(deltaAngle) * 0.52));
 
-  // Modest competitive rubber-banding (+/- 10%, toggleable in settings)
-  const aiProgress = (racer.lap - 1) * checkpoints.length + racer.checkpointIndex - distToCp * 0.002;
+  // Normalized segment progress rubber-banding (fixes raw distToCp scaling bug!)
+  const aiProgress = (racer.lap - 1) * checkpoints.length + racer.checkpointIndex + clampedT;
   const progressDiff = playerProgressScore - aiProgress;
-  const rubberBand = rubberBanding ? Math.max(0.9, Math.min(1.1, 1 + progressDiff * 0.035)) : 1.0;
+  const rubberBand = rubberBanding ? Math.max(0.9, Math.min(1.1, 1 + progressDiff * 0.04)) : 1.0;
 
   const diffMult = difficulty === 'apex' ? 1.06 : difficulty === 'rookie' ? 0.78 : 0.92;
   const personalityMult =
-    racer.personality === 'speed' ? 1.045 : racer.personality === 'drift' ? 0.98 : racer.personality === 'technical' ? 1.02 : 1.0;
+    racer.personality === 'speed' ? 1.045 : racer.personality === 'drift' ? 0.985 : racer.personality === 'technical' ? 1.02 : 1.0;
   const straightSpeedMs = Math.min(
     88,
     (racer.maxSpeedKmh * racer.skill * diffMult * rubberBand * personalityMult) / 3.6,
@@ -230,7 +323,6 @@ export function stepAiRacer(
 
   const fwdX = -Math.sin(racer.heading);
   const fwdZ = -Math.cos(racer.heading);
-  // High lateral grip so velocity tightly tracks facing direction instead of sliding into buildings!
   const currentFwdSpeed = racer.vx * fwdX + racer.vz * fwdZ;
   const rate = targetSpeedMs < currentFwdSpeed ? 3.8 : 2.1;
   const nextSpeed = Math.max(0, currentFwdSpeed + (targetSpeedMs - currentFwdSpeed) * Math.min(1, dt * rate));
@@ -240,19 +332,28 @@ export function stepAiRacer(
   racer.x += racer.vx * dt;
   racer.z += racer.vz * dt;
 
-  // Hard safety corridor clamp: AI drivers NEVER plow sideways through skyscrapers!
+  // Road corridor safety clamp + intersection building collision pushout
   const maxCorridorHalf = ROAD_WIDTH * 0.5 - 2.6;
-  const inIntersection = distToCp < ROAD_WIDTH * 0.85 || Math.hypot(prevCp.x - racer.x, prevCp.z - racer.z) < ROAD_WIDTH * 0.85;
+  const inIntersection =
+    distToCp < ROAD_WIDTH * 0.85 || Math.hypot(prevCp.x - racer.x, prevCp.z - racer.z) < ROAD_WIDTH * 0.85;
   if (!inIntersection) {
     const clamped = clampToRoadCorridor(racer.x, racer.z, prevCp, cp, maxCorridorHalf);
     racer.x = clamped.x;
     racer.z = clamped.z;
   }
+  if (awareness?.colliders && awareness.colliders.length > 0) {
+    const pushed = pushOutOfColliders(racer.x, racer.z, 2.2, awareness.colliders);
+    racer.x = pushed.x;
+    racer.z = pushed.z;
+    if (pushed.hit) {
+      racer.vx *= 0.6;
+      racer.vz *= 0.6;
+    }
+  }
 
   racer.speedKmh = nextSpeed * 3.6;
   racer.wheelSpin += (nextSpeed / 0.35) * dt;
 
-  // Clean checkpoint advancement (triggers reliably when entering intersection box)
   if (distToCp < 20 || (tAlong >= 0.98 && Math.abs((racer.x - cp.x) * perpX + (racer.z - cp.z) * perpZ) < 15)) {
     racer.checkpointIndex += 1;
     if (racer.checkpointIndex >= checkpoints.length) {

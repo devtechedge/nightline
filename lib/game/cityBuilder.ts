@@ -34,7 +34,8 @@ export interface CityBuildResult {
   skyMesh: THREE.Mesh;
   beaconLights: THREE.Mesh[];
   applyTimeOfDay: (weather: WeatherMode) => void;
-  updatePedestrians: (dt: number, elapsed: number) => void;
+  updatePedestrians: (dt: number, elapsed: number, camX?: number, camZ?: number) => void;
+  updateTrafficSignals: (elapsed: number) => void;
   dispose: () => void;
 }
 
@@ -212,6 +213,13 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     const wall = new THREE.Mesh(new THREE.BoxGeometry(ww, 2.2, wd), seawallMat);
     wall.position.set(wx, 1.0, wz);
     group.add(wall);
+    colliders.push({
+      minX: wx - ww * 0.5,
+      maxX: wx + ww * 0.5,
+      minZ: wz - wd * 0.5,
+      maxZ: wz + wd * 0.5,
+      height: 2.2,
+    });
   }
 
   // 2. High-Resolution Wet Asphalt Road Network (with Bump & Organic Puddle Roughness Maps)
@@ -951,11 +959,21 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   }
   const bollards = new THREE.InstancedMesh(bollardGeo, bollardMat, bollardCoords.length);
   for (let i = 0; i < bollardCoords.length; i++) {
-    dummy.position.set(bollardCoords[i][0], 0.65, bollardCoords[i][1]);
+    const bx = bollardCoords[i][0];
+    const bz = bollardCoords[i][1];
+    dummy.position.set(bx, 0.65, bz);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     bollards.setMatrixAt(i, dummy.matrix);
+    // Low-height collider stops cars without blocking tall-building police LOS raycasts
+    colliders.push({
+      minX: bx - 0.22,
+      maxX: bx + 0.22,
+      minZ: bz - 0.22,
+      maxZ: bz + 0.22,
+      height: 1.05,
+    });
   }
   bollards.instanceMatrix.needsUpdate = true;
   group.add(bollards);
@@ -1113,6 +1131,15 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     containers.setMatrixAt(i, dummy.matrix);
     tmpColor.set(containerColors[i % containerColors.length]);
     containers.setColorAt(i, tmpColor);
+    if (stacked < 4) {
+      colliders.push({
+        minX: cx - 6,
+        maxX: cx + 6,
+        minZ: cz - 2.2,
+        maxZ: cz + 2.2,
+        height: 4.2,
+      });
+    }
   }
   containers.instanceMatrix.needsUpdate = true;
   if (containers.instanceColor) containers.instanceColor.needsUpdate = true;
@@ -1546,7 +1573,10 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   }
 
   const pedDummy = new THREE.Object3D();
-  const updatePedestrians = (dt: number, elapsed: number) => {
+  const PED_ACTIVE_RADIUS_SQ = 175 * 175;
+  const updatePedestrians = (dt: number, elapsed: number, camX?: number, camZ?: number) => {
+    const cull = typeof camX === 'number' && typeof camZ === 'number';
+    let anyUpdated = false;
     for (let i = 0; i < pedCount; i++) {
       const p = peds[i];
       if (dt > 0) {
@@ -1560,6 +1590,12 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
           else if (p.x < p.minBound) p.dir = 1;
         }
       }
+      if (cull) {
+        const dx = p.x - camX;
+        const dz = p.z - camZ;
+        if (dx * dx + dz * dz > PED_ACTIVE_RADIUS_SQ) continue;
+      }
+      anyUpdated = true;
       const stride = Math.sin(elapsed * 5.2 + p.phase) * 0.42;
       const bob = Math.abs(Math.sin(elapsed * 5.2 + p.phase)) * 0.035;
       const yaw = p.axis === 'z' ? (p.dir === 1 ? 0 : Math.PI) : p.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
@@ -1609,13 +1645,36 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       pedDummy.updateMatrix();
       pedArmsR.setMatrixAt(i, pedDummy.matrix);
     }
-    for (const im of [pedHeads, pedHair, pedTorsos, pedLegsL, pedLegsR, pedArmsL, pedArmsR, pedShadows]) {
-      im.instanceMatrix.needsUpdate = true;
+    if (anyUpdated) {
+      for (const im of [pedHeads, pedHair, pedTorsos, pedLegsL, pedLegsR, pedArmsL, pedArmsR, pedShadows]) {
+        im.instanceMatrix.needsUpdate = true;
+      }
     }
   };
   updatePedestrians(0, 0);
 
-  // Dynamic Day / Sunset / Night city lighting & material switcher
+  let lastSigPhase = -1;
+  const updateTrafficSignals = (elapsed: number) => {
+    const cycle = elapsed % 16;
+    const phase = cycle < 6 ? 0 : cycle < 8 ? 1 : cycle < 14 ? 2 : 3;
+    if (phase === lastSigPhase) return;
+    lastSigPhase = phase;
+    if (phase === 0) {
+      sigGreenMat.color.setHex(0x34d399);
+      sigRedMat.color.setHex(0xf43f5e);
+    } else if (phase === 1) {
+      sigGreenMat.color.setHex(0xfbbf24);
+      sigRedMat.color.setHex(0xf43f5e);
+    } else if (phase === 2) {
+      sigGreenMat.color.setHex(0xf43f5e);
+      sigRedMat.color.setHex(0x34d399);
+    } else {
+      sigGreenMat.color.setHex(0xf43f5e);
+      sigRedMat.color.setHex(0xfbbf24);
+    }
+  };
+
+  // Dynamic Day / Sunset / Night switcher (no needsUpdate flips -> zero shader recompile hitches!)
   const swapTowerMaps = (toDay: boolean) => {
     for (const k of ['downtown', 'neon', 'coast', 'harbor'] as const) {
       const m = matMap[k];
@@ -1623,18 +1682,15 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       m.map = set.map;
       m.roughnessMap = set.roughnessMap;
       m.bumpMap = set.bumpMap;
-      m.emissiveMap = toDay ? null : facadeSets[k].emissiveMap;
-      m.needsUpdate = true;
+      // Keep emissiveMap bound permanently so switching Day/Night never recompiles shaders
+      m.emissiveMap = facadeSets[k].emissiveMap;
     }
     skyTowerMat.map = toDay ? dayFacadeSets.downtown.map : facadeSets.downtown.map;
-    skyTowerMat.emissiveMap = toDay ? null : facadeSets.downtown.emissiveMap;
-    skyTowerMat.needsUpdate = true;
+    skyTowerMat.emissiveMap = facadeSets.downtown.emissiveMap;
     retailMatWarm.map = toDay ? dayStorefrontWarm : storefrontTex.map;
-    retailMatWarm.emissiveMap = toDay ? null : storefrontTex.emissiveMap;
-    retailMatWarm.needsUpdate = true;
+    retailMatWarm.emissiveMap = storefrontTex.emissiveMap;
     retailMatCool.map = toDay ? dayStorefrontCool : storefrontCyan.map;
-    retailMatCool.emissiveMap = toDay ? null : storefrontCyan.emissiveMap;
-    retailMatCool.needsUpdate = true;
+    retailMatCool.emissiveMap = storefrontCyan.emissiveMap;
   };
 
   const applyTimeOfDay = (weather: WeatherMode) => {
@@ -1667,21 +1723,15 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       seawallMat.color.setHex(0xa8b2be);
       sidewalkMat.color.setHex(0xbec3c7);
       curbMat.color.setHex(0x767e88);
-      nsRoadMat.roughnessMap = null;
-      ewRoadMat.roughnessMap = null;
-      interMat.roughnessMap = null;
       nsRoadMat.color.setHex(0x7b8390);
       ewRoadMat.color.setHex(0x7b8390);
-      nsRoadMat.roughness = 0.94;
-      ewRoadMat.roughness = 0.94;
+      nsRoadMat.roughness = 0.96;
+      ewRoadMat.roughness = 0.96;
       nsRoadMat.envMapIntensity = 0.08;
       ewRoadMat.envMapIntensity = 0.08;
-      nsRoadMat.needsUpdate = true;
-      ewRoadMat.needsUpdate = true;
       interMat.color.setHex(0x424954);
-      interMat.roughness = 0.94;
+      interMat.roughness = 0.96;
       interMat.envMapIntensity = 0.08;
-      interMat.needsUpdate = true;
       canopyMat.color.setHex(0xcbe8bf);
       trunkMat.color.setHex(0xd4c3b2);
       finMat.color.setHex(0xb3becb);
@@ -1727,19 +1777,13 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       seawallMat.color.setHex(0x646b7d);
       sidewalkMat.color.setHex(0x9ca3af);
       curbMat.color.setHex(0x6b7280);
-      nsRoadMat.roughnessMap = asphalt.roughnessMap;
-      ewRoadMat.roughnessMap = asphalt.roughnessMap;
-      interMat.roughnessMap = asphalt.roughnessMap;
       nsRoadMat.color.setHex(0x6b7280);
       ewRoadMat.color.setHex(0x6b7280);
       nsRoadMat.roughness = 0.78;
       ewRoadMat.roughness = 0.78;
       nsRoadMat.envMapIntensity = 0.25;
       ewRoadMat.envMapIntensity = 0.25;
-      nsRoadMat.needsUpdate = true;
-      ewRoadMat.needsUpdate = true;
       interMat.color.setHex(0x262933);
-      interMat.needsUpdate = true;
       canopyMat.color.setHex(0x889e78);
       trunkMat.color.setHex(0x998070);
       finMat.color.setHex(0x4a5568);
@@ -1788,19 +1832,13 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       seawallMat.color.setHex(0x161d29);
       sidewalkMat.color.setHex(0xffffff);
       curbMat.color.setHex(0x333c4a);
-      nsRoadMat.roughnessMap = asphalt.roughnessMap;
-      ewRoadMat.roughnessMap = asphalt.roughnessMap;
-      interMat.roughnessMap = asphalt.roughnessMap;
       nsRoadMat.color.setHex(0xbec3cc);
       ewRoadMat.color.setHex(0xbec3cc);
       nsRoadMat.roughness = 0.8;
       ewRoadMat.roughness = 0.8;
       nsRoadMat.envMapIntensity = 0.24;
       ewRoadMat.envMapIntensity = 0.24;
-      nsRoadMat.needsUpdate = true;
-      ewRoadMat.needsUpdate = true;
       interMat.color.setHex(0x0e1116);
-      interMat.needsUpdate = true;
       canopyMat.color.setHex(0x4a6948);
       trunkMat.color.setHex(0x635042);
       finMat.color.setHex(0x263142);
@@ -1848,6 +1886,7 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     beaconLights,
     applyTimeOfDay,
     updatePedestrians,
+    updateTrafficSignals,
     dispose: () => {
       for (const d of disposables) d.dispose();
     },

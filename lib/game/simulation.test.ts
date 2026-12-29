@@ -12,8 +12,18 @@ import {
   stepDragRace,
   stepVehiclePhysics,
 } from './physics';
-import { addHeat, createInitialPoliceSystem, stepPoliceSystem, triggerPursuitBreaker } from './police';
+import * as THREE from 'three';
+import {
+  addHeat,
+  createInitialPoliceSystem,
+  hasLineOfSight,
+  isPointInsideSpikeStripOBB,
+  segmentIntersectsAABB,
+  stepPoliceSystem,
+  triggerPursuitBreaker,
+} from './police';
 import { createAiRacer, stepAiRacer } from './ai';
+import { disposeObjectTree } from './vehicleMesh';
 import { applyRaceResultToSave, evaluateRaceResult } from './progression';
 import { createDefaultSave, importSaveJson, validateAndMigrateSave } from './storage';
 import { RACE_EVENTS } from '../data/events';
@@ -388,4 +398,151 @@ test('AI rubber-banding respects toggle flag and computeDynoCurve scales with up
   const tuned = computeDynoCurve(spec, { ...DEFAULT_UPGRADES, engine: 3, turbo: 3, ecu: 3 });
   assert.ok(tuned.peakHp > stock.peakHp);
   assert.ok(tuned.peakTorque > stock.peakTorque);
+});
+
+test('pursuitBonusCash preserves triggerPursuitBreaker bonus across subsequent frames', () => {
+  const police = createInitialPoliceSystem();
+  addHeat(police, 280);
+  const player = createInitialPhysicsState(0, 0, 0);
+  stepPoliceSystem(police, player, 1 / 60, 'street', false);
+  police.units[0].x = 8;
+  police.units[0].z = 8;
+  const disabled = triggerPursuitBreaker(police, 0, 0, 32);
+  assert.ok(disabled >= 1);
+  const cashRightAfter = police.pursuitBonusCash;
+  assert.ok(cashRightAfter >= 1500, `expected >=1500 breaker bonus, got ${cashRightAfter}`);
+
+  // Regression check: subsequent stepPoliceSystem frames must NOT wipe breaker cash
+  for (let i = 0; i < 60; i++) {
+    stepPoliceSystem(police, player, 1 / 60, 'street', false);
+  }
+  assert.ok(
+    police.pursuitBonusCash >= cashRightAfter,
+    `expected pursuitBonusCash to preserve breaker bonus (${cashRightAfter}), got ${police.pursuitBonusCash}`,
+  );
+  assert.ok((police.breakerBonusCash ?? 0) >= 1500);
+});
+
+test('spike strip hit detection uses oriented bounding box aligned to heading', () => {
+  // Strip centered at (0,0), heading=0 -> bar spans X in [-7, 7], thin along Z in [-1.65, 1.65]
+  assert.equal(isPointInsideSpikeStripOBB(0, 0, 0, 0, 0, 14), true);
+  assert.equal(isPointInsideSpikeStripOBB(5.8, 1.0, 0, 0, 0, 14), true);
+  // Point at (0, 5.0) is inside the old circular radius (7.28m) but well outside the thin bar!
+  assert.equal(isPointInsideSpikeStripOBB(0, 5.0, 0, 0, 0, 14), false);
+
+  // Rotate strip 90 deg (heading = PI/2) -> bar spans Z in [-7, 7], thin along X in [-1.65, 1.65]
+  assert.equal(isPointInsideSpikeStripOBB(0, 5.0, 0, 0, Math.PI / 2, 14), true);
+  assert.equal(isPointInsideSpikeStripOBB(5.0, 0, 0, 0, Math.PI / 2, 14), false);
+});
+
+test('police LOS raycast blocks on tall buildings and ignores low bollards', () => {
+  const tallBuilding = { minX: -10, maxX: 10, minZ: -60, maxZ: -40, height: 30 };
+  const lowBollard = { minX: -2, maxX: 2, minZ: -30, maxZ: -28, height: 1.05 };
+
+  assert.equal(segmentIntersectsAABB(0, 0, 0, -100, tallBuilding), true);
+  assert.equal(hasLineOfSight(0, 0, 0, -100, [tallBuilding]), false);
+  assert.equal(hasLineOfSight(30, 0, 30, -100, [tallBuilding]), true);
+  assert.equal(hasLineOfSight(0, 0, 0, -50, [lowBollard]), true);
+});
+
+test('police suspicion activates on speeding at heat 0 and unit IDs are monotonic & deterministic', () => {
+  const police = createInitialPoliceSystem();
+  const player = createInitialPhysicsState(0, 0, 0);
+  player.speedKmh = 190; // above 175 km/h reckless threshold, below 215 instant heat
+  for (let i = 0; i < 60; i++) {
+    stepPoliceSystem(police, player, 1 / 60, 'street', false);
+  }
+  assert.equal(police.overallState, 'suspicion');
+  assert.ok((police.suspicionTimer ?? 0) > 0.5);
+
+  const pA = createInitialPoliceSystem();
+  const pB = createInitialPoliceSystem();
+  addHeat(pA, 320);
+  addHeat(pB, 320);
+  const pl = createInitialPhysicsState(0, 0, 0);
+  let seedA = 42;
+  let seedB = 42;
+  const rngA = () => {
+    seedA = (seedA * 1664525 + 1013904223) >>> 0;
+    return seedA / 4294967296;
+  };
+  const rngB = () => {
+    seedB = (seedB * 1664525 + 1013904223) >>> 0;
+    return seedB / 4294967296;
+  };
+  stepPoliceSystem(pA, pl, 1 / 60, 'street', false, false, undefined, rngA);
+  stepPoliceSystem(pB, pl, 1 / 60, 'street', false, false, undefined, rngB);
+  const idsA = pA.units.map((u) => u.id);
+  assert.equal(new Set(idsA).size, idsA.length, 'expected all unit IDs to be unique');
+  assert.deepEqual(idsA, pB.units.map((u) => u.id));
+  assert.deepEqual(
+    pA.units.map((u) => [u.x, u.z, u.sirenPhase]),
+    pB.units.map((u) => [u.x, u.z, u.sirenPhase]),
+  );
+});
+
+test('AI racer creation is deterministic, handles drift slip-angle yaw, and pushes clear of colliders', () => {
+  const a1 = createAiRacer('rival-x', 'Vex', 'arashi-rx', '#f0f', '#000', 'drift', 0, 0, 0, 240, 0.9, 1.5);
+  const a2 = createAiRacer('rival-x', 'Vex', 'arashi-rx', '#f0f', '#000', 'drift', 0, 0, 0, 240, 0.9, 1.5);
+  assert.equal(a1.wobblePhase, a2.wobblePhase);
+
+  // Sharp right-angle turn at speed should induce non-zero driftVisualYaw for 'drift' personality
+  const cornerCps = [
+    { x: 0, z: -40 },
+    { x: 140, z: -40 },
+  ];
+  let maxDriftYaw = 0;
+  for (let i = 0; i < 160; i++) {
+    stepAiRacer(a1, cornerCps, 1, false, 1 / 60, i / 60, 0, 'street', undefined, { x: 0, z: 0 }, true, {
+      playerPos: { x: 0, z: -20 },
+      hazards: [{ x: 2, z: -30 }],
+    });
+    maxDriftYaw = Math.max(maxDriftYaw, Math.abs(a1.driftVisualYaw ?? 0));
+  }
+  assert.ok(maxDriftYaw > 0.02, `expected drift personality rear slip-angle yaw on corner, got ${maxDriftYaw}`);
+
+  // Collider pushout keeps AI out of buildings at intersections
+  const box = { minX: -6, maxX: 6, minZ: -6, maxZ: 6, height: 24 };
+  const trapped = createAiRacer('trap', 'T', 'kuro-s14', '#fff', '#000', 'speed', 0, 0, 0, 200, 0.8, 0);
+  stepAiRacer(trapped, [{ x: 0, z: -100 }], 1, false, 1 / 60, 0, 0, 'street', undefined, { x: 0, z: 20 }, false, {
+    colliders: [box],
+  });
+  const stillInside =
+    trapped.x > box.minX && trapped.x < box.maxX && trapped.z > box.minZ && trapped.z < box.maxZ;
+  assert.equal(stillInside, false, 'expected AI racer pushed clear of building collider');
+});
+
+test('disposeObjectTree disposes every unique geometry and material in a rig hierarchy', () => {
+  const root = new THREE.Group();
+  const sharedGeo = new THREE.BoxGeometry(1, 1, 1);
+  const uniqueGeo = new THREE.SphereGeometry(0.5);
+  const sharedMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const multiMatA = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+  const multiMatB = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+
+  let disposedGeos = 0;
+  let disposedMats = 0;
+  for (const g of [sharedGeo, uniqueGeo]) {
+    const orig = g.dispose.bind(g);
+    g.dispose = () => {
+      disposedGeos += 1;
+      orig();
+    };
+  }
+  for (const m of [sharedMat, multiMatA, multiMatB]) {
+    const orig = m.dispose.bind(m);
+    m.dispose = () => {
+      disposedMats += 1;
+      orig();
+    };
+  }
+
+  root.add(new THREE.Mesh(sharedGeo, sharedMat));
+  root.add(new THREE.Mesh(sharedGeo, sharedMat));
+  root.add(new THREE.Mesh(uniqueGeo, [multiMatA, multiMatB]));
+
+  const counts = disposeObjectTree(root);
+  assert.deepEqual(counts, { geometries: 2, materials: 3 });
+  assert.equal(disposedGeos, 2);
+  assert.equal(disposedMats, 3);
 });

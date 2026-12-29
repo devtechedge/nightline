@@ -28,7 +28,31 @@ export interface VehicleRig {
   policeLightBlue?: THREE.MeshStandardMaterial;
   bodyPaintMat: THREE.MeshPhysicalMaterial;
   isBike: boolean;
-  dispose: () => void;
+  setDamageLevel?: (damage: number) => void;
+  dispose: () => { geometries: number; materials: number };
+}
+
+/**
+ * Recursively disposes every unique BufferGeometry and Material owned by a
+ * vehicle rig without destroying shared module-level textures.
+ */
+export function disposeObjectTree(root: THREE.Object3D): { geometries: number; materials: number } {
+  const geos = new Set<THREE.BufferGeometry>();
+  const mats = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
+      if (obj.geometry) geos.add(obj.geometry);
+      const m = obj.material;
+      if (Array.isArray(m)) {
+        for (const sub of m) if (sub) mats.add(sub);
+      } else if (m) {
+        mats.add(m);
+      }
+    }
+  });
+  for (const g of geos) g.dispose();
+  for (const m of mats) m.dispose();
+  return { geometries: geos.size, materials: mats.size };
 }
 
 // Cached shared procedural PBR assets so multiple cars don't reallocate textures
@@ -59,6 +83,32 @@ function getBrandWordTex(manufacturer: string, modelName: string, accentHex: str
     cachedBrandWords.set(key, tex);
   }
   return tex;
+}
+
+/**
+ * Explicitly clears & disposes cached procedural vehicle textures and brand
+ * logo/wordmark maps to prevent unbounded memory growth across long sessions.
+ */
+export function clearVehicleTextureCaches(): void {
+  for (const tex of cachedBrandLogos.values()) tex.dispose();
+  cachedBrandLogos.clear();
+  for (const tex of cachedBrandWords.values()) tex.dispose();
+  cachedBrandWords.clear();
+  cachedShadowTex?.dispose();
+  cachedShadowTex = null;
+  cachedUnderglowTex?.dispose();
+  cachedUnderglowTex = null;
+  cachedHeadlightPoolTex?.dispose();
+  cachedHeadlightPoolTex = null;
+  cachedCarbon?.map.dispose();
+  cachedCarbon?.bumpMap.dispose();
+  cachedCarbon = null;
+  cachedGrilleTex?.dispose();
+  cachedGrilleTex = null;
+  cachedTireTex?.dispose();
+  cachedTireTex = null;
+  cachedPanelBumpTex?.dispose();
+  cachedPanelBumpTex = null;
 }
 
 function getShadowTex(): THREE.CanvasTexture {
@@ -282,16 +332,22 @@ function buildDetailedWheel(
   return { pivot, spin };
 }
 
-function buildMotorcycle(spec: VehicleSpec, customization: VehicleCustomization): VehicleRig {
+function buildMotorcycle(
+  spec: VehicleSpec,
+  customization: VehicleCustomization,
+  isPolice = false,
+): VehicleRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
   const g = spec.geometry;
   const { mat: bodyPaintMat, tex: liveryTex } = makePaintMaterial(
-    customization.paintColor,
-    customization.paintFinish,
-    customization.decals,
+    isPolice ? '#f8fafc' : customization.paintColor,
+    isPolice ? 'metallic' : customization.paintFinish,
+    isPolice ? [] : customization.decals,
   );
+  const baseRoughness = bodyPaintMat.roughness;
+  const baseClearcoat = bodyPaintMat.clearcoat;
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f141d, roughness: 0.55, metalness: 0.45 });
   const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.14, metalness: 0.95 });
   const carbonMat = makeCarbonMaterial();
@@ -412,6 +468,34 @@ function buildMotorcycle(spec: VehicleSpec, customization: VehicleCustomization)
     root.add(underglowLight);
   }
 
+  let policeLightRed: THREE.MeshStandardMaterial | undefined;
+  let policeLightBlue: THREE.MeshStandardMaterial | undefined;
+  if (isPolice) {
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.56, 8), chromeMat);
+    mast.position.set(0.24, 1.04, 0.86);
+    bodyGroup.add(mast);
+
+    policeLightRed = new THREE.MeshStandardMaterial({
+      color: 0xff2244,
+      emissive: 0xff2244,
+      emissiveIntensity: 3.4,
+      roughness: 0.2,
+    });
+    policeLightBlue = new THREE.MeshStandardMaterial({
+      color: 0x3b82f6,
+      emissive: 0x3b82f6,
+      emissiveIntensity: 3.4,
+      roughness: 0.2,
+    });
+    const redPod = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.14), policeLightRed);
+    redPod.position.set(-0.22, 0.94, 0.84);
+    bodyGroup.add(redPod);
+    const bluePod = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.14), policeLightBlue);
+    bluePod.position.set(0.24, 1.32, 0.86);
+    bodyGroup.add(bluePod);
+  }
+
+  let disposed = false;
   return {
     root,
     bodyGroup,
@@ -419,13 +503,23 @@ function buildMotorcycle(spec: VehicleSpec, customization: VehicleCustomization)
     frontWheelPivots: [frontW.pivot],
     brakeLightMats: [tailMat],
     headlightMats: [headMat],
-    underglowLight,
+    underglowLight: isPolice ? null : underglowLight,
     headlightPool: null,
     flameMeshes,
+    policeLightRed,
+    policeLightBlue,
     bodyPaintMat,
     isBike: true,
+    setDamageLevel: (damage: number) => {
+      const d = Math.max(0, Math.min(1, damage));
+      bodyPaintMat.roughness = Math.min(0.88, baseRoughness + d * 0.42);
+      bodyPaintMat.clearcoat = Math.max(0.1, baseClearcoat * (1 - d * 0.78));
+    },
     dispose: () => {
+      if (disposed) return { geometries: 0, materials: 0 };
+      disposed = true;
       liveryTex?.dispose();
+      return disposeObjectTree(root);
     },
   };
 }
@@ -441,8 +535,8 @@ export function buildVehicleMesh(
   customization: VehicleCustomization,
   options: VehicleBuildOptions = {},
 ): VehicleRig {
-  if (spec.geometry.isBike && !options.isPolice) {
-    return buildMotorcycle(spec, customization);
+  if (spec.geometry.isBike) {
+    return buildMotorcycle(spec, customization, Boolean(options.isPolice));
   }
 
   const root = new THREE.Group();
@@ -1205,6 +1299,9 @@ export function buildVehicleMesh(
     root.add(underglowLight);
   }
 
+  const carBaseRoughness = bodyPaintMat.roughness;
+  const carBaseClearcoat = bodyPaintMat.clearcoat;
+  let carDisposed = false;
   return {
     root,
     bodyGroup,
@@ -1219,9 +1316,17 @@ export function buildVehicleMesh(
     policeLightBlue,
     bodyPaintMat,
     isBike: false,
+    setDamageLevel: (damage: number) => {
+      const d = Math.max(0, Math.min(1, damage));
+      bodyPaintMat.roughness = Math.min(0.88, carBaseRoughness + d * 0.42);
+      bodyPaintMat.clearcoat = Math.max(0.1, carBaseClearcoat * (1 - d * 0.78));
+    },
     dispose: () => {
+      if (carDisposed) return { geometries: 0, materials: 0 };
+      carDisposed = true;
       liveryTex?.dispose();
       plateTex?.dispose();
+      return disposeObjectTree(root);
     },
   };
 }

@@ -606,6 +606,47 @@ export class AudioEngine {
     });
   }
 
+  public playThunder(): void {
+    if (!this.ctx || !this.effectsGain || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    const duration = 2.6;
+    const sampleRate = this.ctx.sampleRate;
+    const frameCount = Math.floor(sampleRate * duration);
+    const buffer = this.ctx.createBuffer(1, frameCount, sampleRate);
+    const data = buffer.getChannelData(0);
+    let lastOut = 0;
+    for (let i = 0; i < frameCount; i++) {
+      const white = Math.random() * 2 - 1;
+      // Soft brown-noise integration for low atmospheric rumble
+      lastOut = (lastOut + 0.04 * white) / 1.04;
+      const t = i / frameCount;
+      const swell = Math.sin(Math.min(1, t * 4.5) * Math.PI * 0.5);
+      const secondary = 1 + 0.32 * Math.sin(t * Math.PI * 5.2) * (1 - t);
+      data[i] = lastOut * 3.4 * swell * secondary;
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(260, now);
+    filter.frequency.exponentialRampToValueAtTime(65, now + duration);
+    filter.Q.setValueAtTime(0.8, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.22, now + 0.28);
+    g.gain.exponentialRampToValueAtTime(0.08, now + 1.25);
+    g.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.effectsGain);
+    src.start(now);
+    src.stop(now + duration + 0.05);
+  }
+
   public dispose(): void {
     if (this.musicInterval !== null && typeof window !== 'undefined') {
       window.clearInterval(this.musicInterval);
