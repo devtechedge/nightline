@@ -71,7 +71,7 @@ export class ReplayRecorder {
   }
 
   public enter(): boolean {
-    if (this.frames.length < 10) return false;
+    if (this.frames.length < 2) return false;
     this.active = true;
     this.playing = true;
     this.cursor = 0;

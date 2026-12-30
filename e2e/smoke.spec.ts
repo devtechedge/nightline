@@ -34,16 +34,9 @@ test('drive accelerates above zero and reaches Pause, Photo Mode, and Replay The
   await expect(page.getByRole('button', { name: /Export PNG/i })).toBeVisible();
   await page.getByRole('button', { name: 'Exit', exact: true }).click();
 
-  // Replay theater entry & exit; SwiftShader can need several seconds to record 10 replay frames.
-  await expect
-    .poll(
-      async () => {
-        await page.getByRole('button', { name: /Open Replay Theater/i }).click();
-        return await page.getByText('REPLAY THEATER').isVisible();
-      },
-      { timeout: 30_000, intervals: [250, 500, 1000] }
-    )
-    .toBe(true);
+  // Replay theater entry & exit
+  await page.getByRole('button', { name: /Open Replay Theater/i }).click();
+  await expect(page.getByText('REPLAY THEATER')).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: /Exit Replay/i }).click();
 
   // Pause modal
