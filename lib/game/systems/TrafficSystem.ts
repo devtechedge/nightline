@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { buildVehicleMesh, VehicleRig } from '@/lib/game/vehicleMesh';
 import { createDefaultCustomization } from '@/lib/data/upgrades';
 import { VEHICLES } from '@/lib/data/vehicles';
-import { ROAD_GRID_LINES, WORLD_HALF_SIZE } from '@/lib/data/districts';
+import { getGroundHeight, ROAD_GRID_LINES, WORLD_HALF_SIZE } from '@/lib/data/districts';
 import type { VehiclePhysicsState, WeatherMode } from '@/lib/game/types';
 
 export interface TrafficCar {
@@ -197,7 +197,7 @@ export class TrafficSystem {
       tc.x = x;
       tc.z = z;
       tc.heading = heading;
-      tc.rig.root.position.set(x, 0, z);
+      tc.rig.root.position.set(x, getGroundHeight(x, z), z);
       tc.rig.root.rotation.y = heading;
 
       if (tc.rig.setLod) {

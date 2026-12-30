@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ROAD_GRID_LINES, ROAD_WIDTH, WORLD_HALF_SIZE } from '@/lib/data/districts';
+import { getGroundHeight, ROAD_GRID_LINES, ROAD_WIDTH, WORLD_HALF_SIZE } from '@/lib/data/districts';
 import { createAsphaltTextures } from '@/lib/game/textures';
 import type { ColliderAABB } from '@/lib/game/physics';
 
@@ -77,10 +77,16 @@ export function buildRoadNetwork(
     metalness: 0.08,
     envMapIntensity: 0.35,
   });
-  const groundGeo = new THREE.PlaneGeometry(WORLD_HALF_SIZE * 2.2, WORLD_HALF_SIZE * 2.2);
+  const groundGeo = new THREE.PlaneGeometry(WORLD_HALF_SIZE * 2.2, WORLD_HALF_SIZE * 2.2, 64, 64);
+  groundGeo.rotateX(-Math.PI / 2);
+  const gPos = groundGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < gPos.count; i++) {
+    const wx = gPos.getX(i);
+    const wz = gPos.getZ(i);
+    gPos.setY(i, getGroundHeight(wx, wz) - 0.06);
+  }
+  groundGeo.computeVertexNormals();
   const ground = new THREE.Mesh(groundGeo, groundMat);
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.06;
   ground.receiveShadow = true;
   group.add(ground);
 
@@ -167,19 +173,40 @@ export function buildRoadNetwork(
   attachRainRippleShader(nsRoadMat, rippleUniforms);
   attachRainRippleShader(ewRoadMat, rippleUniforms);
 
-  const nsGeo = new THREE.PlaneGeometry(ROAD_WIDTH, roadLength);
+  const buildElevatedStripGeo = (axis: 'ns' | 'ew', lineCoord: number, yBias: number) => {
+    const geo = new THREE.PlaneGeometry(axis === 'ns' ? ROAD_WIDTH : roadLength, axis === 'ns' ? roadLength : ROAD_WIDTH, axis === 'ns' ? 4 : 96, axis === 'ns' ? 96 : 4);
+    geo.rotateX(-Math.PI / 2);
+    if (axis === 'ew') {
+      // Remap UVs so lane markings run along the X axis
+      const uv = geo.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) {
+        const u = uv.getX(i);
+        const v = uv.getY(i);
+        uv.setXY(i, v, u);
+      }
+    }
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i);
+      const lz = pos.getZ(i);
+      const wx = axis === 'ns' ? lx + lineCoord : lx;
+      const wz = axis === 'ew' ? lz + lineCoord : lz;
+      pos.setY(i, getGroundHeight(wx, wz) + yBias);
+    }
+    geo.computeVertexNormals();
+    disposables.push(geo);
+    return geo;
+  };
+
   for (const lineX of ROAD_GRID_LINES) {
-    const road = new THREE.Mesh(nsGeo, nsRoadMat);
-    road.rotation.x = -Math.PI / 2;
-    road.position.set(lineX, 0.015, 0);
+    const road = new THREE.Mesh(buildElevatedStripGeo('ns', lineX, 0.025), nsRoadMat);
+    road.position.set(lineX, 0, 0);
     road.receiveShadow = true;
     group.add(road);
   }
   for (const lineZ of ROAD_GRID_LINES) {
-    const road = new THREE.Mesh(nsGeo, ewRoadMat);
-    road.rotation.x = -Math.PI / 2;
-    road.rotation.z = Math.PI / 2;
-    road.position.set(0, 0.028, lineZ);
+    const road = new THREE.Mesh(buildElevatedStripGeo('ew', lineZ, 0.038), ewRoadMat);
+    road.position.set(0, 0, lineZ);
     road.receiveShadow = true;
     group.add(road);
   }
@@ -236,7 +263,7 @@ export function buildRoadNetwork(
   crosswalks.computeBoundingSphere();
   group.add(crosswalks);
 
-  disposables.push(nsMap, ewMap, nsRoadMat, ewRoadMat, nsGeo, interMat, interGeo, stripeGeo, stripeMat);
+  disposables.push(nsMap, ewMap, nsRoadMat, ewRoadMat, interMat, interGeo, stripeGeo, stripeMat);
 
   return {
     groundMat,

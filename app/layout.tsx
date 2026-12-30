@@ -11,6 +11,7 @@ import '@fontsource/jetbrains-mono/latin-500.css';
 import '@fontsource/jetbrains-mono/latin-600.css';
 import '@fontsource/jetbrains-mono/latin-700.css';
 import './globals.css';
+import { ServiceWorkerRegister } from '@/components/ServiceWorkerRegister';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://nightline-vesper-city.vercel.app';
 
@@ -19,6 +20,12 @@ export const metadata: Metadata = {
   title: 'NIGHTLINE: VESPER CITY',
   description:
     'Browser 3D open-world street racing game across six districts of Vesper City with sunny day, sunset, night, and rain modes, custom physics, police pursuits, and full garage tuning.',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Nightline',
+  },
   alternates: {
     canonical: '/',
   },
@@ -26,7 +33,10 @@ export const metadata: Metadata = {
     icon: [
       { url: '/favicon.svg', type: 'image/svg+xml' },
       { url: '/favicon.ico' },
+      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
     ],
+    apple: [{ url: '/icons/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
   openGraph: {
     title: 'NIGHTLINE: VESPER CITY',
@@ -77,6 +87,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         className="bg-[var(--nl-bg)] text-[var(--nl-ink)] antialiased overflow-hidden select-none"
         suppressHydrationWarning
       >
+        <ServiceWorkerRegister />
         {children}
       </body>
     </html>

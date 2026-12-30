@@ -1,4 +1,4 @@
-import { DistrictDef, DistrictId, Vector2 } from '@/lib/game/types';
+import { CoverZoneDef, DistrictDef, DistrictId, Vector2 } from '@/lib/game/types';
 
 export const WORLD_HALF_SIZE = 720; // 1440m x 1440m coherent interconnected city
 export const ROAD_WIDTH = 22; // wide boulevard for high-speed passing & drifting
@@ -125,16 +125,77 @@ export function getRoadFrictionMultiplier(
   return surface;
 }
 
-export function getGroundHeight(x: number, z: number): number {
-  // Subtle elevation only outside main flat road grid so intersections stay seamless
-  if (isOnRoad(x, z, 10)) return 0;
-  // Gentle Crown Heights ridge outside roads
-  if (x < -280 && z < -300) {
-    const dist = Math.hypot(x + 480, z + 480);
-    return Math.max(0, 1.5 - dist * 0.004);
+export const COVER_ZONES: CoverZoneDef[] = [
+  { id: 'cover-dt-underpass', name: 'Downtown Skybridge Plaza', district: 'downtown', minX: -54, maxX: 54, minZ: -292, maxZ: -190, ceilingHeight: 11 },
+  { id: 'cover-neon-garage', name: 'Neon Quarter Overpass', district: 'neon-quarter', minX: -48, maxX: 48, minZ: 68, maxZ: 158, ceilingHeight: 9.5 },
+  { id: 'cover-harbor-shed', name: 'Iron Harbor Cargo Shed', district: 'harbor', minX: -540, maxX: -390, minZ: 60, maxZ: 170, ceilingHeight: 10 },
+  { id: 'cover-coast-tunnel', name: 'Meridian Cliffside Arcade', district: 'meridian-coast', minX: 432, maxX: 528, minZ: -195, maxZ: -75, ceilingHeight: 10 },
+  { id: 'cover-airport-canopy', name: 'Terminal Arrival Canopy', district: 'airport', minX: 195, maxX: 300, minZ: 205, maxZ: 278, ceilingHeight: 9 },
+];
+
+export function isInCoverZone(x: number, z: number): CoverZoneDef | null {
+  for (const zone of COVER_ZONES) {
+    if (x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ) {
+      return zone;
+    }
   }
-  return 0;
+  return null;
 }
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Smooth continuous terrain & road elevation field:
+ * - Main intersections & airport runway/drag strip remain flat (0m).
+ * - Crown Heights northwest ridge rises smoothly up to ~4.8m.
+ * - Meridian Bay east coastal expressway arches gently over the marina (~2.6m crest).
+ * - Iron Harbor south approach rises slightly along the seawall (~1.4m).
+ */
+export function getGroundHeight(x: number, z: number): number {
+  // Keep airport drag strip & runway completely flat for fair launches and top-speed runs
+  if (x > 90 && z > 290) return 0;
+
+  // Keep every major intersection node flat so cross-streets meet cleanly
+  for (const lx of ROAD_GRID_LINES) {
+    for (const lz of ROAD_GRID_LINES) {
+      if (Math.abs(x - lx) < 28 && Math.abs(z - lz) < 28) {
+        return 0;
+      }
+    }
+  }
+
+  let h = 0;
+
+  // 1) Crown Heights rolling ridge (NW quadrant)
+  if (x < -190 && z < -190) {
+    const dist = Math.hypot(x + 480, z + 480);
+    const radial = 1 - smoothstep(40, 340, dist);
+    const undulation = Math.sin(x * 0.011) * Math.cos(z * 0.011) * 0.55;
+    h = Math.max(h, radial * 4.8 + Math.max(0, undulation * radial));
+  }
+
+  // 2) Meridian Coast arched bayfront bridge crest along x = 480 between z = -205 and z = -35
+  if (Math.abs(x - 480) < 42 && z > -210 && z < -30) {
+    const along = 1 - Math.abs(z + 120) / 90;
+    const across = 1 - smoothstep(14, 42, Math.abs(x - 480));
+    const arch = Math.sin(Math.max(0, Math.min(1, along)) * Math.PI * 0.5);
+    h = Math.max(h, arch * arch * across * 2.5);
+  }
+
+  // 3) Iron Harbor dockside approach ramp along x = -480 around z = 120
+  if (Math.abs(x + 480) < 38 && z > 30 && z < 210) {
+    const along = Math.sin(((z - 30) / 180) * Math.PI);
+    const across = 1 - smoothstep(14, 38, Math.abs(x + 480));
+    h = Math.max(h, along * across * 1.25);
+  }
+
+  return h;
+}
+
+export const getGroundHeightAt = getGroundHeight;
 
 // Compute city block bounds where buildings/containers can sit without blocking roads
 export interface CityBlock {

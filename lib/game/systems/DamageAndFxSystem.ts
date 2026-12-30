@@ -1,3 +1,4 @@
+import { SeededRng } from '@/lib/game/rng';
 import type { VehicleRig } from '@/lib/game/vehicleMesh';
 import type { ParticleSystem } from '@/lib/game/systems/ParticleSystem';
 import type { DecalSystem } from '@/lib/game/systems/DecalSystem';
@@ -5,9 +6,12 @@ import type { VehiclePhysicsState, VehicleSpec, WeatherMode } from '@/lib/game/t
 
 /**
  * Synchronizes player vehicle transform, suspension pitch/roll, motorcycle lean/wheelie,
- * damage paint wear, lights, exhaust flames, tire smoke, wet spray, skidmarks, and NOS plumes.
+ * damage paint wear, lights, exhaust flames, tire smoke tinted by tire temperature,
+ * wet rooster-tail spray, gravel dust, puncture sparks, skidmarks, and NOS plumes.
  */
 export class DamageAndFxSystem {
+  private readonly rng = new SeededRng(0x2a8f31c7);
+
   public applyRigLighting(rig: VehicleRig, weather: WeatherMode): void {
     const isDay = weather === 'day';
     const isSunset = weather === 'sunset';
@@ -76,30 +80,46 @@ export class DamageAndFxSystem {
 
     for (const fl of rig.flameMeshes) {
       fl.visible = physics.nitrousActive || physics.shiftCooldown > 0.08;
-      if (fl.visible) fl.scale.set(1, 0.85 + Math.random() * 0.6, 1);
+      if (fl.visible) fl.scale.set(1, 0.85 + this.rng.next() * 0.6, 1);
     }
 
     rig.setDamageLevel?.(physics.damage);
 
-    // Tire smoke / wet spray / gravel dust + persistent skidmarks
+    // Update live cockpit dashboard if mounted
+    rig.cockpit?.update(physics, spec.handling.redlineRpm);
+
+    // Tire smoke (tinted by tireTemp) / wet rooster-tail spray / gravel dust / sparks + skidmarks
     const surf = physics.surface;
-    const isWet = surf === 'wet-tarmac' || surf === 'puddle';
+    const isPuddle = surf === 'puddle';
+    const isWet = surf === 'wet-tarmac' || isPuddle;
+    const isGravel = surf === 'gravel';
+    const bx = Math.sin(renderHeading) * 1.45;
+    const bz = Math.cos(renderHeading) * 1.45;
+
     if (physics.isDrifting || physics.burnout) {
-      const side = Math.random() > 0.5 ? 0.8 : -0.8;
+      const side = this.rng.next() > 0.5 ? 0.82 : -0.82;
       const sx = Math.cos(renderHeading) * side;
       const sz = -Math.sin(renderHeading) * side;
-      const bx = Math.sin(renderHeading) * 1.4;
-      const bz = Math.cos(renderHeading) * 1.4;
-      const col = isWet ? 0xbae6fd : surf === 'gravel' ? 0xd6bfa2 : 0xcbd5e1;
+      const temp = Math.max(0, Math.min(1, physics.tireTemp));
+      // Cool tires = light pale vapor, hot tires = dense warm-gray/amber-tinted smoke
+      const col = isWet
+        ? 0xbae6fd
+        : isGravel
+          ? 0xd6bfa2
+          : temp > 0.78
+            ? 0xe2d4c2
+            : temp > 0.52
+              ? 0xdbe2ea
+              : 0xcbd5e1;
       particles.spawn(
         renderX + sx + bx,
-        0.28,
+        renderY + 0.28,
         renderZ + sz + bz,
-        (Math.random() - 0.5) * 1.9,
-        1.2 + Math.random() * 1.4,
-        (Math.random() - 0.5) * 1.9,
-        0.68,
-        0.65,
+        this.rng.signed() * 1.0,
+        1.15 + this.rng.next() * 1.45 + temp * 0.4,
+        this.rng.signed() * 1.0,
+        0.64 + temp * 0.26,
+        0.62 + temp * 0.22,
         col,
       );
       decals.emitPair(
@@ -111,31 +131,50 @@ export class DamageAndFxSystem {
         isWet,
         rig.isBike,
       );
-    } else if ((isWet || surf === 'gravel') && physics.speedKmh > 65 && Math.random() < 0.45) {
-      const bx = Math.sin(renderHeading) * 2.0;
-      const bz = Math.cos(renderHeading) * 2.0;
-      particles.spawn(
-        renderX + bx + (Math.random() - 0.5) * 1.2,
-        0.22,
-        renderZ + bz + (Math.random() - 0.5) * 1.2,
-        (Math.random() - 0.5) * 1.5,
-        0.8 + Math.random() * 1.0,
-        (Math.random() - 0.5) * 1.5,
-        0.55,
-        0.38,
-        isWet ? 0xe0f2fe : 0xc8b292,
-      );
+    } else if ((isWet || isGravel) && physics.speedKmh > 55) {
+      const chance = isPuddle ? 0.82 : isGravel ? 0.58 : 0.4;
+      if (this.rng.next() < chance) {
+        const side = this.rng.next() > 0.5 ? 0.85 : -0.85;
+        const sx = Math.cos(renderHeading) * side;
+        const sz = -Math.sin(renderHeading) * side;
+        const backX = Math.sin(renderHeading) * 2.1;
+        const backZ = Math.cos(renderHeading) * 2.1;
+        const sprayLift = isPuddle ? 2.2 : isGravel ? 1.1 : 1.35;
+        particles.spawn(
+          renderX + backX + sx,
+          renderY + 0.22,
+          renderZ + backZ + sz,
+          this.rng.signed() * 0.9,
+          0.7 + this.rng.next() * sprayLift,
+          this.rng.signed() * 0.9,
+          isPuddle ? 0.72 : 0.52,
+          isPuddle ? 0.48 : 0.36,
+          isWet ? 0xe0f2fe : 0xc8b292,
+        );
+      }
     }
+
+    // Punctured tire rim sparks + heavy landing bottom-out sparks
+    if ((physics.tirePunctureTimer ?? 0) > 0 && physics.speedKmh > 30 && this.rng.next() < 0.72) {
+      const side = this.rng.next() > 0.5 ? 0.82 : -0.82;
+      const sx = Math.cos(renderHeading) * side;
+      const sz = -Math.sin(renderHeading) * side;
+      particles.emitSparks(renderX + sx + bx, renderY + 0.16, renderZ + sz + bz, 2, 0xfbbf24);
+    }
+    if (physics.lastLandingImpact > 0.38) {
+      particles.emitSparks(renderX, renderY + 0.15, renderZ, Math.min(10, Math.round(physics.lastLandingImpact * 9)), 0xf59e0b);
+    }
+
     if (physics.nitrousActive) {
-      const bx = Math.sin(renderHeading) * 2.3;
-      const bz = Math.cos(renderHeading) * 2.3;
+      const backX = Math.sin(renderHeading) * 2.3;
+      const backZ = Math.cos(renderHeading) * 2.3;
       particles.spawn(
-        renderX + bx,
-        0.48,
-        renderZ + bz,
-        (Math.random() - 0.5) * 1.2,
+        renderX + backX,
+        renderY + 0.48,
+        renderZ + backZ,
+        this.rng.signed() * 0.65,
         0.4,
-        (Math.random() - 0.5) * 1.2,
+        this.rng.signed() * 0.65,
         0.44,
         0.25,
         0x22d3ee,

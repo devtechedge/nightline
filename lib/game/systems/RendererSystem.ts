@@ -9,6 +9,8 @@ export interface RendererSystemOptions {
   container: HTMLElement;
   quality: QualityProfile;
   onWebglError: (message: string) => void;
+  onContextLost?: () => void;
+  onContextRestored?: () => void;
 }
 
 /**
@@ -23,6 +25,7 @@ export class RendererSystem {
   public readonly isSoftwareGl: boolean;
   public quality: QualityProfile;
 
+  public contextLost = false;
   private width: number;
   private height: number;
   private adaptiveScale = 1.0;
@@ -55,7 +58,16 @@ export class RendererSystem {
 
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
-      options.onWebglError('WebGL graphics context lost. Reloading usually restores rendering.');
+      this.contextLost = true;
+      if (options.onContextLost) options.onContextLost();
+      else options.onWebglError('WebGL graphics context lost. Reloading usually restores rendering.');
+    });
+
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.contextLost = false;
+      this.applyPixelRatio();
+      this.composer.setSize(this.width, this.height);
+      options.onContextRestored?.();
     });
 
     // Placeholders initialized by initComposer once scene & camera exist
@@ -150,6 +162,7 @@ export class RendererSystem {
   }
 
   public render(): void {
+    if (this.contextLost) return;
     this.composer.render();
   }
 

@@ -1,4 +1,4 @@
-import { GameSettings, OwnedVehicleState, SaveDataV1 } from '@/lib/game/types';
+import { DistrictId, GameSettings, OwnedVehicleState, SaveDataV1, WorldProgress } from '@/lib/game/types';
 import { getVehicleSpec, VEHICLES } from '@/lib/data/vehicles';
 import { createDefaultCustomization, DEFAULT_UPGRADES } from '@/lib/data/upgrades';
 
@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   quality: 'balanced',
   weather: 'day',
   difficulty: 'street',
+  assistPreset: 'street',
   manualTransmission: false,
   speedUnit: 'kmh',
   showMinimap: true,
@@ -43,6 +44,16 @@ export function createInitialOwnedVehicle(vehicleId: string): OwnedVehicleState 
     customization: createDefaultCustomization(spec),
     wins: 0,
     distanceKm: 0,
+  };
+}
+
+export function createDefaultWorldProgress(): WorldProgress {
+  return {
+    clearedTrapIds: [],
+    clearedDriftZoneIds: [],
+    smashedBillboardIds: [],
+    jumpedRampIds: [],
+    discoveredDistrictIds: ['downtown'],
   };
 }
 
@@ -80,6 +91,7 @@ export function createDefaultSave(): SaveDataV1 {
       totalCashEarned: 12000,
     },
     settings: { ...DEFAULT_SETTINGS, keyBindings: { ...DEFAULT_SETTINGS.keyBindings } },
+    worldProgress: createDefaultWorldProgress(),
     savedAt: new Date().toISOString(),
   };
 }
@@ -167,6 +179,12 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV1 {
     settings: {
       ...DEFAULT_SETTINGS,
       ...settingsObj,
+      assistPreset:
+        settingsObj.assistPreset === 'arcade' ||
+        settingsObj.assistPreset === 'street' ||
+        settingsObj.assistPreset === 'sim-lite'
+          ? settingsObj.assistPreset
+          : 'street',
       keyBindings: {
         ...DEFAULT_SETTINGS.keyBindings,
         ...(settingsObj.keyBindings && typeof settingsObj.keyBindings === 'object'
@@ -174,6 +192,35 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV1 {
           : {}),
       },
     },
+    worldProgress: (() => {
+      const wp = (obj.worldProgress ?? {}) as Partial<WorldProgress>;
+      const validDistricts = new Set<DistrictId>([
+        'downtown',
+        'harbor',
+        'neon-quarter',
+        'meridian-coast',
+        'crown-heights',
+        'airport',
+      ]);
+      const filterStr = (arr: unknown): string[] =>
+        Array.isArray(arr) ? Array.from(new Set(arr.filter((s): s is string => typeof s === 'string'))) : [];
+      const discovered: DistrictId[] = Array.isArray(wp.discoveredDistrictIds)
+        ? Array.from(
+            new Set(
+              wp.discoveredDistrictIds.filter(
+                (s): s is DistrictId => typeof s === 'string' && validDistricts.has(s as DistrictId),
+              ),
+            ),
+          )
+        : ['downtown'];
+      return {
+        clearedTrapIds: filterStr(wp.clearedTrapIds),
+        clearedDriftZoneIds: filterStr(wp.clearedDriftZoneIds),
+        smashedBillboardIds: filterStr(wp.smashedBillboardIds),
+        jumpedRampIds: filterStr(wp.jumpedRampIds),
+        discoveredDistrictIds: discovered.length > 0 ? discovered : ['downtown'],
+      };
+    })(),
     savedAt: typeof obj.savedAt === 'string' ? obj.savedAt : new Date().toISOString(),
   };
 }

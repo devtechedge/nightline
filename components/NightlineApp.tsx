@@ -5,7 +5,8 @@ import { NightlineEngine } from '@/lib/game/engine';
 import { useGameStore } from '@/lib/state/gameStore';
 import { HudSnapshot, VehicleCustomization } from '@/lib/game/types';
 import { getEventById } from '@/lib/data/events';
-import { WebGLErrorBoundary } from '@/components/WebGLErrorBoundary';
+import { WebGLErrorBoundary, WebGLRecoveryBanner } from '@/components/WebGLErrorBoundary';
+import { OfflineIndicator } from '@/components/OfflineIndicator';
 import { TitleScreen } from '@/components/TitleScreen';
 import { DrivingHud } from '@/components/DrivingHud';
 import { GarageScreen } from '@/components/GarageScreen';
@@ -74,8 +75,10 @@ const INITIAL_HUD: HudSnapshot = {
 export function NightlineApp() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<NightlineEngine | null>(null);
+  const photoWatermarkRef = useRef(true);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [contextLost, setContextLost] = useState(false);
 
   const hydrated = useGameStore((s) => s.hydrated);
   const save = useGameStore((s) => s.save);
@@ -126,8 +129,13 @@ export function NightlineApp() {
         useGameStore.getState().updateSettings({ muted: !s.muted });
       },
       onWebglError: (msg) => setWebglError(msg),
-      onWorldActivityBonus: (cash, label) => {
-        useGameStore.getState().recordWorldBonus(cash, label);
+      onContextLost: () => setContextLost(true),
+      onContextRestored: () => setContextLost(false),
+      onWorldActivityBonus: (cash, label, rep) => {
+        useGameStore.getState().recordWorldBonus(cash, label, rep);
+      },
+      onWorldProgress: (kind, id) => {
+        useGameStore.getState().recordWorldProgress(kind, id);
       },
       onRadioEvent: (reason, context) => {
         if (!useGameStore.getState().save.settings.aiRadioEnabled) return;
@@ -143,12 +151,42 @@ export function NightlineApp() {
           .catch(() => {});
       },
       onPhotoCapture: (dataUrl) => {
-        try {
+        const downloadUrl = (href: string) => {
           const a = document.createElement('a');
-          a.href = dataUrl;
+          a.href = href;
           a.download = `nightline-vesper-${Date.now()}.png`;
           a.click();
           useGameStore.getState().showToast('Photo saved!', 'emerald');
+        };
+        try {
+          if (!photoWatermarkRef.current) {
+            downloadUrl(dataUrl);
+            return;
+          }
+          const img = new Image();
+          img.onload = () => {
+            const c = document.createElement('canvas');
+            c.width = img.width;
+            c.height = img.height;
+            const ctx = c.getContext('2d');
+            if (!ctx) {
+              downloadUrl(dataUrl);
+              return;
+            }
+            ctx.drawImage(img, 0, 0);
+            const pad = Math.round(Math.max(18, c.width * 0.022));
+            const fontSize = Math.round(Math.max(16, c.width * 0.018));
+            ctx.font = `700 ${fontSize}px sans-serif`;
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'bottom';
+            ctx.fillStyle = 'rgba(2, 6, 23, 0.52)';
+            ctx.fillText('NIGHTLINE: VESPER CITY', c.width - pad + 1.5, c.height - pad + 1.5);
+            ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+            ctx.fillText('NIGHTLINE: VESPER CITY', c.width - pad, c.height - pad);
+            downloadUrl(c.toDataURL('image/png'));
+          };
+          img.onerror = () => downloadUrl(dataUrl);
+          img.src = dataUrl;
         } catch {
           useGameStore.getState().showToast('Screenshot captured.', 'cyan');
         }
@@ -261,6 +299,9 @@ export function NightlineApp() {
           </div>
         )}
 
+        <WebGLRecoveryBanner visible={contextLost && !webglError} />
+        <OfflineIndicator />
+
         {/* Active Screen Overlays */}
         {screen === 'title' && (
           <TitleScreen
@@ -300,7 +341,10 @@ export function NightlineApp() {
             onEnterPhotoMode={() => engineRef.current?.enterPhotoMode()}
             onExitPhotoMode={() => engineRef.current?.exitPhotoMode()}
             onPhotoParams={(p) => engineRef.current?.setPhotoModeParams(p)}
-            onCapturePhoto={() => engineRef.current?.capturePhotoDataUrl()}
+            onCapturePhoto={(watermark = true) => {
+              photoWatermarkRef.current = watermark;
+              engineRef.current?.capturePhotoDataUrl();
+            }}
             onEnterReplay={() => engineRef.current?.enterReplayMode()}
             onExitReplay={() => engineRef.current?.exitReplayMode()}
             onReplayControl={(o) => engineRef.current?.setReplayControl(o)}

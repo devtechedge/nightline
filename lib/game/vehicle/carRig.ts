@@ -18,6 +18,7 @@ import {
   type VehicleRig,
 } from '@/lib/game/vehicle/shared';
 import { attachPoliceCarEquipment } from '@/lib/game/vehicle/policeRig';
+import { buildCockpitRig } from '@/lib/game/vehicle/cockpitRig';
 
 export function buildCarRig(
   spec: VehicleSpec,
@@ -426,9 +427,12 @@ export function buildCarRig(
     rp.needsUpdate = true;
     roofGeo.computeVertexNormals();
   }
+  const exteriorCabinTop = new THREE.Group();
+  bodyGroup.add(exteriorCabinTop);
+
   const roofPanel = new THREE.Mesh(roofGeo, options.isPolice ? darkTrimMat : bodyPaintMat);
   roofPanel.position.set(0, cabinBaseY + roofH * 1.0, g.cabinOffset + (rakeFront - rakeRear) * 0.5);
-  bodyGroup.add(roofPanel);
+  exteriorCabinTop.add(roofPanel);
 
   // Exact point-to-point pillar builder matching tumblehome-pinched glass corners
   const addPillar = (pA: THREE.Vector3, pB: THREE.Vector3, thicknessX: number, thicknessZ: number, mat: THREE.Material) => {
@@ -437,7 +441,7 @@ export function buildCarRig(
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(thicknessX, len, thicknessZ), mat);
     mesh.position.copy(pA).addScaledVector(dir, 0.5);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-    bodyGroup.add(mesh);
+    exteriorCabinTop.add(mesh);
   };
 
   for (const side of [-1, 1]) {
@@ -777,6 +781,11 @@ export function buildCarRig(
     root.add(underglowLight);
   }
 
+  const cockpit = options.enableCockpit ? buildCockpitRig(spec, customization.paintAccent) : undefined;
+  if (cockpit) {
+    bodyGroup.add(cockpit.group);
+  }
+
   const lodSilhouette = buildLodSilhouette(bodyW, g.height, g.length, paintColor);
   root.add(lodSilhouette);
   let activeLod: 0 | 1 | 2 = 0;
@@ -799,6 +808,13 @@ export function buildCarRig(
     policeLightBlue,
     bodyPaintMat,
     isBike: false,
+    cockpit,
+    setCockpitView: (active: boolean) => {
+      if (cockpit) cockpit.group.visible = active;
+      interiorGroup.visible = !active;
+      cabinMesh.visible = !active;
+      exteriorCabinTop.visible = !active;
+    },
     setDamageLevel: (damage: number) => {
       const d = Math.max(0, Math.min(1, damage));
       bodyPaintMat.roughness = Math.min(0.88, carBaseRoughness + d * 0.42);
@@ -818,6 +834,7 @@ export function buildCarRig(
       carDisposed = true;
       liveryTex?.dispose();
       plateTex?.dispose();
+      cockpit?.dispose();
       return disposeObjectTree(root);
     },
   };

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createSmokePuffTexture } from '@/lib/game/textures';
+import { SeededRng } from '@/lib/game/rng';
 import type { WeatherMode } from '@/lib/game/types';
 
 interface ParticleSlot {
@@ -31,6 +32,7 @@ export class ParticleSystem {
   private readonly smokeTex: THREE.CanvasTexture;
   private readonly particles: ParticleSlot[];
   private readonly rainDrops: { x: number; y: number; z: number; s: number }[];
+  private readonly rng = new SeededRng(0x6c42b9d1);
   private cursor = 0;
 
   constructor(scene: THREE.Scene, particleCount = 340, rainCount = 380) {
@@ -72,10 +74,10 @@ export class ParticleSystem {
     this.rainMesh = new THREE.InstancedMesh(rGeo, rMat, rainCount);
     this.rainMesh.frustumCulled = false;
     this.rainDrops = Array.from({ length: rainCount }, () => ({
-      x: (Math.random() - 0.5) * 94,
-      y: Math.random() * 34,
-      z: (Math.random() - 0.5) * 94,
-      s: 28 + Math.random() * 14,
+      x: this.rng.signed() * 47,
+      y: this.rng.next() * 34,
+      z: this.rng.signed() * 47,
+      s: 28 + this.rng.next() * 14,
     }));
     scene.add(this.rainMesh);
   }
@@ -116,11 +118,11 @@ export class ParticleSystem {
         x,
         y,
         z,
-        (Math.random() - 0.5) * 16,
-        2.5 + Math.random() * 7.5,
-        (Math.random() - 0.5) * 16,
+        this.rng.signed() * 8,
+        2.5 + this.rng.next() * 7.5,
+        this.rng.signed() * 8,
         0.24,
-        0.32 + Math.random() * 0.16,
+        0.32 + this.rng.next() * 0.16,
         colorHex,
         0.3,
         -18,
@@ -134,10 +136,10 @@ export class ParticleSystem {
         x,
         y,
         z,
-        dirX * (4 + Math.random() * 3) + (Math.random() - 0.5) * 1.4,
-        0.4 + Math.random() * 0.8,
-        dirZ * (4 + Math.random() * 3) + (Math.random() - 0.5) * 1.4,
-        0.48 + Math.random() * 0.18,
+        dirX * (4 + this.rng.next() * 3) + this.rng.signed() * 0.7,
+        0.4 + this.rng.next() * 0.8,
+        dirZ * (4 + this.rng.next() * 3) + this.rng.signed() * 0.7,
+        0.48 + this.rng.next() * 0.18,
         0.16,
         i === 0 ? 0xfef08a : 0xf97316,
         1.1,
@@ -149,14 +151,14 @@ export class ParticleSystem {
   public emitDebrisBurst(x: number, y: number, z: number, count = 18, colorHex = 0x94a3b8): void {
     for (let i = 0; i < count; i++) {
       this.spawn(
-        x + (Math.random() - 0.5) * 4,
-        y + Math.random() * 3,
-        z + (Math.random() - 0.5) * 4,
-        (Math.random() - 0.5) * 20,
-        4 + Math.random() * 10,
-        (Math.random() - 0.5) * 20,
-        0.9 + Math.random() * 0.7,
-        0.85 + Math.random() * 0.55,
+        x + this.rng.signed() * 2,
+        y + this.rng.next() * 3,
+        z + this.rng.signed() * 2,
+        this.rng.signed() * 10,
+        4 + this.rng.next() * 10,
+        this.rng.signed() * 10,
+        0.9 + this.rng.next() * 0.7,
+        0.85 + this.rng.next() * 0.55,
         colorHex,
         0.6,
         -12,
@@ -220,8 +222,8 @@ export class ParticleSystem {
         d.y -= d.s * dt;
         if (d.y < 0) {
           d.y = 32;
-          d.x = (Math.random() - 0.5) * 94;
-          d.z = (Math.random() - 0.5) * 94;
+          d.x = this.rng.signed() * 47;
+          d.z = this.rng.signed() * 47;
         }
         _dummy.position.set(focusX + d.x, d.y, focusZ + d.z);
         _dummy.scale.set(1, isHeavy ? 1.45 : 1.0, 1);

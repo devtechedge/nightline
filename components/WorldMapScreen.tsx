@@ -2,7 +2,15 @@
 
 import React, { useState } from 'react';
 import { X, Navigation, Flag } from 'lucide-react';
-import { DISTRICTS, ROAD_GRID_LINES, WORLD_HALF_SIZE } from '@/lib/data/districts';
+import {
+  DESTRUCTIBLE_BILLBOARDS,
+  DISTRICTS,
+  DRIFT_ZONES,
+  ROAD_GRID_LINES,
+  SPEED_TRAPS,
+  STUNT_RAMPS,
+  WORLD_HALF_SIZE,
+} from '@/lib/data/districts';
 import { RACE_EVENTS } from '@/lib/data/events';
 import { useGameStore } from '@/lib/state/gameStore';
 import { RaceType } from '@/lib/game/types';
@@ -52,19 +60,36 @@ export function WorldMapScreen({
     <div className="fixed inset-0 z-30 bg-[#050811]/92 flex items-center justify-center p-4 sm:p-6">
       <div className="panel-surface-strong rounded-lg w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-800">
           <div>
             <h2 className="font-display text-xl font-bold text-white tracking-wide">Vesper City Map</h2>
             <p className="text-xs text-slate-400">Six interconnected districts · Fast travel or launch any street event</p>
           </div>
-          <button
-            type="button"
-            aria-label="Close World Map"
-            onClick={onClose}
-            className="p-2 rounded bg-slate-900 text-slate-300 hover:text-white cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono-num" data-testid="world-progress-badges">
+            <span className="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-cyan-300">
+              DISTRICTS {save.worldProgress?.discoveredDistrictIds.length ?? 0}/{DISTRICTS.length}
+            </span>
+            <span className="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-amber-300">
+              TRAPS {save.worldProgress?.clearedTrapIds.length ?? 0}/{SPEED_TRAPS.length}
+            </span>
+            <span className="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-fuchsia-300">
+              DRIFT {save.worldProgress?.clearedDriftZoneIds.length ?? 0}/{DRIFT_ZONES.length}
+            </span>
+            <span className="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-emerald-300">
+              RAMPS {save.worldProgress?.jumpedRampIds.length ?? 0}/{STUNT_RAMPS.length}
+            </span>
+            <span className="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-rose-300">
+              BOARDS {save.worldProgress?.smashedBillboardIds.length ?? 0}/{DESTRUCTIBLE_BILLBOARDS.length}
+            </span>
+            <button
+              type="button"
+              aria-label="Close World Map"
+              onClick={onClose}
+              className="p-2 rounded bg-slate-900 text-slate-300 hover:text-white cursor-pointer ml-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-col lg:flex-row flex-1 min-h-0 overflow-hidden">

@@ -1,5 +1,6 @@
 import {
   DifficultyLevel,
+  PoliceRoadblockState,
   PoliceState,
   PoliceSystemState,
   PoliceUnitState,
@@ -124,51 +125,156 @@ function isPointInsideBuilding(x: number, z: number, pad: number, colliders?: re
   return false;
 }
 
+export interface RoadGridRouteOptions {
+  /** World coordinates (e.g. collapsed pursuit breakers) that add high traversal cost. */
+  avoidedPoints?: readonly { x: number; z: number; radius?: number }[];
+  /** Optional target heading for flanking/intercept routing ahead of target. */
+  targetHeading?: number;
+  /** When true, prefers approaching from an intercept node ahead of target heading. */
+  isFlanker?: boolean;
+}
+
+function nearestGridIndex(val: number): number {
+  let best = 0;
+  let bestD = Math.abs(val - ROAD_GRID_LINES[0]);
+  for (let i = 1; i < ROAD_GRID_LINES.length; i++) {
+    const d = Math.abs(val - ROAD_GRID_LINES[i]);
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
 /**
- * Computes the next road-grid intersection waypoint from (ax, az) toward (bx, bz)
- * using Manhattan axis routing along `ROAD_GRID_LINES` so units navigate cleanly
- * around buildings when direct line of sight is occluded.
+ * Weighted A* router over the 5×5 `ROAD_GRID_LINES` intersection graph.
+ * Penalizes edges passing near avoided hazards (e.g. collapsed Pursuit Breakers)
+ * and lets flankers bias toward intercept intersections ahead of player heading.
  */
 export function pickNextRoadGridWaypoint(
   ax: number,
   az: number,
   bx: number,
   bz: number,
+  opts?: RoadGridRouteOptions,
 ): { x: number; z: number } {
-  let nearAX = ROAD_GRID_LINES[0];
-  let nearAZ = ROAD_GRID_LINES[0];
-  let nearBX = ROAD_GRID_LINES[0];
-  let nearBZ = ROAD_GRID_LINES[0];
-
-  for (let i = 0; i < ROAD_GRID_LINES.length; i++) {
-    const line = ROAD_GRID_LINES[i];
-    if (Math.abs(ax - line) < Math.abs(ax - nearAX)) nearAX = line;
-    if (Math.abs(az - line) < Math.abs(az - nearAZ)) nearAZ = line;
-    if (Math.abs(bx - line) < Math.abs(bx - nearBX)) nearBX = line;
-    if (Math.abs(bz - line) < Math.abs(bz - nearBZ)) nearBZ = line;
-  }
+  const startIx = nearestGridIndex(ax);
+  const startIz = nearestGridIndex(az);
+  const nearAX = ROAD_GRID_LINES[startIx];
+  const nearAZ = ROAD_GRID_LINES[startIz];
 
   const distToLineX = Math.abs(ax - nearAX);
   const distToLineZ = Math.abs(az - nearAZ);
-  const dxGrid = nearBX - nearAX;
-  const dzGrid = nearBZ - nearAZ;
-
-  // First snap onto the closest road line before advancing along the grid axis
-  if (Math.min(distToLineX, distToLineZ) > 10) {
+  // First snap onto the closest road line before traversing graph edges
+  if (Math.min(distToLineX, distToLineZ) > 12) {
     return distToLineX <= distToLineZ ? { x: nearAX, z: az } : { x: ax, z: nearAZ };
   }
 
-  // Advance one intersection step along the dominant remaining axis
-  const stepX = dxGrid === 0 ? nearAX : nearAX + Math.sign(dxGrid) * Math.min(Math.abs(dxGrid), 240);
-  const stepZ = dzGrid === 0 ? nearAZ : nearAZ + Math.sign(dzGrid) * Math.min(Math.abs(dzGrid), 240);
+  let goalX = bx;
+  let goalZ = bz;
+  if (opts?.isFlanker && opts.targetHeading !== undefined) {
+    const fwdX = -Math.sin(opts.targetHeading);
+    const fwdZ = -Math.cos(opts.targetHeading);
+    goalX = Math.max(-WORLD_HALF_SIZE + 40, Math.min(WORLD_HALF_SIZE - 40, bx + fwdX * 180));
+    goalZ = Math.max(-WORLD_HALF_SIZE + 40, Math.min(WORLD_HALF_SIZE - 40, bz + fwdZ * 180));
+  }
 
-  if (Math.abs(dxGrid) >= Math.abs(dzGrid) && dxGrid !== 0) {
-    return { x: stepX, z: nearAZ };
+  const goalIx = nearestGridIndex(goalX);
+  const goalIz = nearestGridIndex(goalZ);
+
+  if (startIx === goalIx && startIz === goalIz) {
+    return { x: bx, z: bz };
   }
-  if (dzGrid !== 0) {
-    return { x: nearAX, z: stepZ };
+
+  const N = ROAD_GRID_LINES.length;
+  const nodeKey = (ix: number, iz: number) => ix * N + iz;
+  const startK = nodeKey(startIx, startIz);
+  const goalK = nodeKey(goalIx, goalIz);
+
+  const gScore = new Float32Array(N * N);
+  const fScore = new Float32Array(N * N);
+  const cameFrom = new Int16Array(N * N);
+  const closed = new Uint8Array(N * N);
+  gScore.fill(Infinity);
+  fScore.fill(Infinity);
+  cameFrom.fill(-1);
+
+  const heuristic = (ix: number, iz: number) =>
+    Math.abs(ROAD_GRID_LINES[ix] - ROAD_GRID_LINES[goalIx]) +
+    Math.abs(ROAD_GRID_LINES[iz] - ROAD_GRID_LINES[goalIz]);
+
+  gScore[startK] = 0;
+  fScore[startK] = heuristic(startIx, startIz);
+  const open: number[] = [startK];
+  const avoided = opts?.avoidedPoints ?? [];
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+
+  const edgePenalty = (x1: number, z1: number, x2: number, z2: number): number => {
+    if (avoided.length === 0) return 0;
+    const midX = (x1 + x2) * 0.5;
+    const midZ = (z1 + z2) * 0.5;
+    let pen = 0;
+    for (let i = 0; i < avoided.length; i++) {
+      const av = avoided[i];
+      const rad = av.radius ?? 45;
+      const dMid = Math.hypot(midX - av.x, midZ - av.z);
+      const dEnd = Math.hypot(x2 - av.x, z2 - av.z);
+      if (dMid < rad || dEnd < rad) {
+        pen += 520;
+      }
+    }
+    return pen;
+  };
+
+  while (open.length > 0) {
+    let bestPos = 0;
+    for (let i = 1; i < open.length; i++) {
+      if (fScore[open[i]] < fScore[open[bestPos]]) bestPos = i;
+    }
+    const current = open.splice(bestPos, 1)[0];
+    if (current === goalK) break;
+    if (closed[current]) continue;
+    closed[current] = 1;
+
+    const cix = Math.floor(current / N);
+    const ciz = current % N;
+    const cx = ROAD_GRID_LINES[cix];
+    const cz = ROAD_GRID_LINES[ciz];
+
+    for (const [dx, dz] of dirs) {
+      const nix = cix + dx;
+      const niz = ciz + dz;
+      if (nix < 0 || nix >= N || niz < 0 || niz >= N) continue;
+      const nk = nodeKey(nix, niz);
+      if (closed[nk]) continue;
+      const nx = ROAD_GRID_LINES[nix];
+      const nz = ROAD_GRID_LINES[niz];
+      const stepCost = Math.abs(nx - cx) + Math.abs(nz - cz) + edgePenalty(cx, cz, nx, nz);
+      const tentativeG = gScore[current] + stepCost;
+      if (tentativeG < gScore[nk]) {
+        cameFrom[nk] = current;
+        gScore[nk] = tentativeG;
+        fScore[nk] = tentativeG + heuristic(nix, niz);
+        if (!open.includes(nk)) open.push(nk);
+      }
+    }
   }
-  return { x: bx, z: bz };
+
+  // Walk back from goal to the first hop after start
+  let step = goalK;
+  if (cameFrom[step] === -1) {
+    return { x: ROAD_GRID_LINES[goalIx], z: ROAD_GRID_LINES[goalIz] };
+  }
+  while (cameFrom[step] !== -1 && cameFrom[step] !== startK) {
+    step = cameFrom[step];
+  }
+  return { x: ROAD_GRID_LINES[Math.floor(step / N)], z: ROAD_GRID_LINES[step % N] };
 }
 
 export function createInitialPoliceSystem(): PoliceSystemState {
@@ -196,6 +302,7 @@ export function createInitialPoliceSystem(): PoliceSystemState {
     chopperZ: 0,
     chopperHeading: 0,
     spikeStrips: [],
+    roadblocks: [],
   };
 }
 
@@ -326,6 +433,8 @@ export interface PoliceStepResult {
   escapeBonusCash: number;
   spikeHit: boolean;
   spikeWarning: boolean;
+  roadblockSmashed?: boolean;
+  roadblockBonusCash?: number;
 }
 
 export function stepPoliceSystem(
@@ -337,6 +446,7 @@ export function stepPoliceSystem(
   inCover = false,
   colliders?: readonly ColliderAABB[],
   rng?: () => number,
+  avoidedPoints?: readonly { x: number; z: number; radius?: number }[],
 ): PoliceStepResult {
   let busted = false;
   let escaped = false;
@@ -345,6 +455,8 @@ export function stepPoliceSystem(
   let escapeBonusCash = 0;
   let spikeHit = false;
   let spikeWarning = false;
+  let roadblockSmashed = false;
+  let roadblockBonusCash = 0;
 
   const prng = rng ?? (() => deterministicUnitRandom((police.nextUnitId ?? 1) * 31 + Math.floor(police.pursuitTimer * 100)));
 
@@ -456,8 +568,12 @@ export function stepPoliceSystem(
     } else {
       unit.losTimer += dt;
       unit.state = unit.losTimer < 4 ? 'investigation' : 'search';
-      // Route via road-grid intersections when sightline is occluded by buildings
-      const wp = pickNextRoadGridWaypoint(unit.x, unit.z, player.x, player.z);
+      // Route via weighted A* road-grid intersections when sightline is occluded
+      const wp = pickNextRoadGridWaypoint(unit.x, unit.z, player.x, player.z, {
+        avoidedPoints,
+        targetHeading: player.heading,
+        isFlanker: police.heatLevel >= 3 && i % 2 === 1,
+      });
       targetX = wp.x;
       targetZ = wp.z;
     }
@@ -624,6 +740,72 @@ export function stepPoliceSystem(
     }
   }
 
+  // Physical Heat 3+ roadblocks with angled cruiser pairs & smashable center gap
+  const blocks: PoliceRoadblockState[] = (police.roadblocks ??= []);
+  if (police.roadblockActive && blocks.length < 1 && police.pursuitTimer > 6 && player.speedKmh > 65) {
+    const fwdX = -Math.sin(player.heading);
+    const fwdZ = -Math.cos(player.heading);
+    const seq = police.nextUnitId ?? 1;
+    police.nextUnitId = seq + 1;
+    // Snap roadblock cleanly onto an upcoming avenue intersection ahead of player
+    const projX = player.x + fwdX * 155;
+    const projZ = player.z + fwdZ * 155;
+    const snappedX = Math.abs(fwdX) > Math.abs(fwdZ) ? projX : ROAD_GRID_LINES[nearestGridIndex(player.x)];
+    const snappedZ = Math.abs(fwdZ) >= Math.abs(fwdX) ? projZ : ROAD_GRID_LINES[nearestGridIndex(player.z)];
+    blocks.push({
+      id: `rb-${seq}`,
+      x: Math.max(-WORLD_HALF_SIZE + 40, Math.min(WORLD_HALF_SIZE - 40, snappedX)),
+      z: Math.max(-WORLD_HALF_SIZE + 40, Math.min(WORLD_HALF_SIZE - 40, snappedZ)),
+      heading: Math.abs(fwdX) > Math.abs(fwdZ) ? (fwdX > 0 ? -Math.PI / 2 : Math.PI / 2) : (fwdZ > 0 ? Math.PI : 0),
+      width: 21,
+      gapOffset: prng() > 0.5 ? 2.4 : -2.4,
+      gapWidth: 6.2,
+      smashed: false,
+      active: true,
+    });
+    police.lastCallout = 'Dispatch: Roadblock ahead! Aim for the wooden barricade gap.';
+  }
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const rb = blocks[i];
+    const d = Math.hypot(player.x - rb.x, player.z - rb.z);
+    if (!rb.active || !police.roadblockActive || d > 270) {
+      blocks.splice(i, 1);
+      continue;
+    }
+    if (d < 12) {
+      const fwdX = -Math.sin(rb.heading);
+      const fwdZ = -Math.cos(rb.heading);
+      const rightX = Math.cos(rb.heading);
+      const rightZ = -Math.sin(rb.heading);
+      const dx = player.x - rb.x;
+      const dz = player.z - rb.z;
+      const along = dx * fwdX + dz * fwdZ;
+      const across = dx * rightX + dz * rightZ;
+      if (Math.abs(along) < 3.2 && Math.abs(across) <= rb.width * 0.52) {
+        const inGap = Math.abs(across - rb.gapOffset) <= rb.gapWidth * 0.5;
+        if (inGap && !rb.smashed && player.speedKmh > 40) {
+          rb.smashed = true;
+          roadblockSmashed = true;
+          roadblockBonusCash = 1200;
+          police.breakerBonusCash = (police.breakerBonusCash ?? 0) + roadblockBonusCash;
+          player.vx *= 0.92;
+          player.vz *= 0.92;
+          police.lastCallout = 'ROADBLOCK BREACHED! +$1,200 clean smash bonus!';
+        } else if (!inGap) {
+          // Glancing impact against cruiser barricade edge
+          const pushSign = along >= 0 ? 1 : -1;
+          player.x += fwdX * pushSign * (3.2 - Math.abs(along));
+          player.z += fwdZ * pushSign * (3.2 - Math.abs(along));
+          player.vx *= 0.45;
+          player.vz *= 0.45;
+          player.damage = Math.min(1, player.damage + 0.05);
+          rammed = true;
+          ramImpact = 14;
+        }
+      }
+    }
+  }
+
   // Pursuit state machine transitions (preserves breakerBonusCash!)
   if (police.heatLevel > 0) {
     police.pursuitTimer += dt;
@@ -696,5 +878,15 @@ export function stepPoliceSystem(
     police.cooldownProgress = 0;
   }
 
-  return { busted, escaped, rammed, ramImpact, escapeBonusCash, spikeHit, spikeWarning };
+  return {
+    busted,
+    escaped,
+    rammed,
+    ramImpact,
+    escapeBonusCash,
+    spikeHit,
+    spikeWarning,
+    roadblockSmashed,
+    roadblockBonusCash,
+  };
 }

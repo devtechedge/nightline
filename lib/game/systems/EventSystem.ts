@@ -1,11 +1,15 @@
 import * as THREE from 'three';
 import { AiRacerState, createAiRacer, stepAiRacer } from '@/lib/game/ai';
-import { bankPendingDriftScore, createInitialDragState, stepDragRace, type ColliderAABB } from '@/lib/game/physics';
+import { bankPendingDriftScore, type ColliderAABB } from '@/lib/game/physics';
 import { evaluateRaceResult } from '@/lib/game/progression';
 import { buildVehicleMesh, disposeObjectTree, type VehicleRig } from '@/lib/game/vehicleMesh';
 import { getVehicleSpec } from '@/lib/data/vehicles';
 import { createDefaultCustomization } from '@/lib/data/upgrades';
 import { RIVAL_MAP } from '@/lib/data/events';
+import { getGroundHeight } from '@/lib/data/districts';
+import { createDragMachine, stepDragMachine, type DragMachineState } from '@/lib/game/systems/events/dragMachine';
+import { createExtractionState, stepExtractionState } from '@/lib/game/systems/events/extractionMachine';
+import { createDriftEventMachine, stepDriftEventMachine, type DriftEventMachineState } from '@/lib/game/systems/events/driftEventMachine';
 import type { SpatialHashGrid } from '@/lib/game/spatialHash';
 import type { AudioDirector } from '@/lib/game/systems/AudioDirector';
 import type { CameraSystem } from '@/lib/game/systems/CameraSystem';
@@ -54,9 +58,8 @@ export class EventSystem {
   private extractBeacon!: THREE.Group;
 
   private lastBeepSec = 4;
-  private dragStartX = 0;
-  private dragStartZ = 0;
-  private dragOpponentTime = 11.8;
+  private dragMachine: DragMachineState | null = null;
+  private eventMachine: DriftEventMachineState | null = null;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -192,37 +195,22 @@ export class EventSystem {
     this.playerCheckpoint = 0;
     this.playerLap = 1;
     this.racePeakSpeed = 0;
-    this.dragState = event.type === 'drag' ? createInitialDragState() : null;
+    this.dragMachine = event.type === 'drag' ? createDragMachine(event) : null;
+    this.dragState = this.dragMachine ? this.dragMachine.drag : null;
+    this.eventMachine = event.type !== 'drag' && event.type !== 'extraction' ? createDriftEventMachine(event) : null;
     this.extractionState = null;
 
     ghost.loadForEvent(event, (id) => this.activeEvent?.id === id);
-
-    if (event.type === 'drag') {
-      this.dragStartX = event.startPos.x;
-      this.dragStartZ = event.startPos.z;
-      this.dragOpponentTime = Math.max(9.2, (event.targetTime ?? 11.8) + (Math.random() - 0.5) * 0.8);
-    }
 
     if (event.type === 'interception') {
       pursuit.resetWithHeat(270);
     }
 
     if (event.type === 'extraction') {
-      const lockup = event.checkpoints[0] ?? { x: -480, z: 480 };
-      const extract = event.extractionPoint ?? { x: 480, z: -480 };
-      this.extractionState = {
-        active: true,
-        phase: 'locate',
-        timeRemaining: event.targetTime ?? 110,
-        targetVehicleId: event.extractionVehicleId ?? 'solstice-h9',
-        lockupPos: lockup,
-        extractionPos: extract,
-        recovered: false,
-        rivalDistanceM: 90,
-      };
-      this.lockupBeacon.position.set(lockup.x, 0, lockup.z);
+      this.extractionState = createExtractionState(event);
+      this.lockupBeacon.position.set(this.extractionState.lockupPos.x, getGroundHeight(this.extractionState.lockupPos.x, this.extractionState.lockupPos.z), this.extractionState.lockupPos.z);
       this.lockupBeacon.visible = true;
-      this.extractBeacon.position.set(extract.x, 0, extract.z);
+      this.extractBeacon.position.set(this.extractionState.extractionPos.x, getGroundHeight(this.extractionState.extractionPos.x, this.extractionState.extractionPos.z), this.extractionState.extractionPos.z);
       this.extractBeacon.visible = false;
       pursuit.resetWithHeat(180);
     } else {
@@ -285,6 +273,8 @@ export class EventSystem {
 
   public abort(eventMarkers: Map<string, THREE.Group>, ghost: GhostSystem): void {
     this.activeEvent = null;
+    this.dragMachine = null;
+    this.eventMachine = null;
     this.dragState = null;
     this.extractionState = null;
     this.checkpointGate.visible = false;
@@ -370,30 +360,23 @@ export class EventSystem {
       ghost.step(simDt, this.raceTimer, physics);
     }
 
-    // Drag race progression
-    if (ev.type === 'drag' && this.dragState) {
-      const distM = Math.hypot(physics.x - this.dragStartX, physics.z - this.dragStartZ);
+    // Drag race progression (pure state machine)
+    if (ev.type === 'drag' && this.dragMachine) {
       const rpmNorm = (physics.rpm - idleRpm) / Math.max(1, redlineRpm - idleRpm);
-      const prevPhase = this.dragState.phase;
-      this.dragState = stepDragRace(this.dragState, simDt, throttle, rpmNorm, distM, this.dragOpponentTime, 402.3);
-      if (prevPhase !== this.dragState.phase && this.dragState.phase === 'launched') {
-        audio.playCountdownBeep(true);
-      }
+      const dragOut = stepDragMachine(this.dragMachine, simDt, throttle, rpmNorm, physics.x, physics.z);
+      this.dragMachine = dragOut.state;
+      this.dragState = dragOut.state.drag;
+      if (dragOut.justLaunched) audio.playCountdownBeep(true);
       if (this.aiRacers[0]) {
         const opp = this.aiRacers[0];
-        const fwdX = -Math.sin(ev.startHeading);
-        const fwdZ = -Math.cos(ev.startHeading);
-        const rightX = Math.cos(ev.startHeading);
-        const rightZ = -Math.sin(ev.startHeading);
-        opp.x = this.dragStartX + rightX * 5.6 + fwdX * (this.dragState.opponentProgress * 402.3);
-        opp.z = this.dragStartZ + rightZ * 5.6 + fwdZ * (this.dragState.opponentProgress * 402.3);
-        opp.speedKmh = this.dragState.phase === 'launched' ? 210 + this.dragState.opponentProgress * 120 : 0;
+        opp.x = dragOut.opponentPos.x;
+        opp.z = dragOut.opponentPos.z;
+        opp.speedKmh = dragOut.opponentPos.speedKmh;
         opp.wheelSpin += (opp.speedKmh / 3.6) * simDt * 2.5;
       }
-      if (this.dragState.phase === 'finished') {
-        const won = (this.dragState.finishTime ?? 99) <= this.dragOpponentTime;
+      if (dragOut.finished) {
         onFinish({
-          position: won ? 1 : 2,
+          position: dragOut.won ? 1 : 2,
           finishTimeSec: this.dragState.finishTime ?? 12,
           reactionTimeMs: this.dragState.reactionTimeMs,
         });
@@ -401,67 +384,51 @@ export class EventSystem {
       }
     }
 
-    // Extraction mode progression
+    // Extraction mode progression (pure state machine)
     if (ev.type === 'extraction' && this.extractionState?.active) {
-      this.extractionState.timeRemaining = Math.max(0, this.extractionState.timeRemaining - simDt);
-      const distLock = Math.hypot(
-        physics.x - this.extractionState.lockupPos.x,
-        physics.z - this.extractionState.lockupPos.z,
-      );
-      const distExt = Math.hypot(
-        physics.x - this.extractionState.extractionPos.x,
-        physics.z - this.extractionState.extractionPos.z,
-      );
-      if (!this.extractionState.recovered && distLock < 18) {
-        this.extractionState.recovered = true;
-        this.extractionState.phase = 'extract';
+      const extOut = stepExtractionState(this.extractionState, simDt, physics.x, physics.z);
+      this.extractionState = extOut.state;
+      if (extOut.justRecovered) {
         this.lockupBeacon.visible = false;
         this.extractBeacon.visible = true;
         audio.playCountdownBeep(true);
         pursuit.addHeat(95);
-      } else if (this.extractionState.recovered && distExt < 22) {
-        this.extractionState.phase = 'escaped';
-        this.extractionState.active = false;
-        onFinish({ position: 1, finishTimeSec: this.raceTimer, extractionSuccess: true });
-        return;
-      } else if (this.extractionState.timeRemaining <= 0) {
-        this.extractionState.phase = 'failed';
-        this.extractionState.active = false;
-        onFinish({ position: 2, finishTimeSec: this.raceTimer, extractionSuccess: false });
+      } else if (extOut.finished) {
+        onFinish({
+          position: extOut.success ? 1 : 2,
+          finishTimeSec: this.raceTimer,
+          extractionSuccess: extOut.success,
+        });
         return;
       }
-      this.extractionState.rivalDistanceM = Math.round(this.extractionState.recovered ? distExt : distLock);
     }
 
-    // Standard checkpoint progression
-    if (ev.type !== 'drag' && ev.type !== 'extraction' && this.eventCountdown <= 0) {
-      const cps = ev.checkpoints;
-      const cp = cps[this.playerCheckpoint % cps.length];
-      if (Math.hypot(physics.x - cp.x, physics.z - cp.z) < 24) {
-        this.playerCheckpoint += 1;
+    // Standard checkpoint & drift progression (pure state machine)
+    if (ev.type !== 'drag' && ev.type !== 'extraction' && this.eventMachine && this.eventCountdown <= 0) {
+      const evOut = stepDriftEventMachine(this.eventMachine, physics.x, physics.z, physics.driftTotalScore + physics.driftScoreCurrent);
+      this.eventMachine = evOut.state;
+      this.playerCheckpoint = evOut.state.checkpointIndex;
+      this.playerLap = evOut.state.lap;
+      if (evOut.checkpointAdvanced) {
         audio.playCountdownBeep(false);
-        if (this.playerCheckpoint >= cps.length) {
-          const isLapRace = ev.type === 'circuit' || ev.type === 'rival';
-          if (isLapRace && this.playerLap < ev.laps) {
-            this.playerLap += 1;
-            this.playerCheckpoint = 0;
-          } else {
-            const finalDrift = bankPendingDriftScore(physics);
-            const finishedAhead = this.aiRacers.filter((r) => r.finished).length;
-            const wonByTarget =
-              ev.type === 'time-trial' || ev.type === 'stunt'
-                ? this.raceTimer <= (ev.targetTime ?? 999)
-                : ev.type === 'highway-speed'
-                  ? this.racePeakSpeed >= (ev.targetSpeedKmh ?? 240)
+        if (evOut.finished) {
+          const finalDrift = bankPendingDriftScore(physics);
+          const finishedAhead = this.aiRacers.filter((r) => r.finished).length;
+          const wonByTarget =
+            ev.type === 'time-trial' || ev.type === 'stunt'
+              ? this.raceTimer <= (ev.targetTime ?? 999)
+              : ev.type === 'highway-speed'
+                ? this.racePeakSpeed >= (ev.targetSpeedKmh ?? 240)
+                : ev.type === 'drift'
+                  ? finalDrift >= (ev.targetScore ?? 1500)
                   : undefined;
-            onFinish({
-              position: finishedAhead + 1,
-              finishTimeSec: this.raceTimer,
-              driftScore: finalDrift,
-              didMeetTarget: wonByTarget,
-            });
-            return;
-          }
+          onFinish({
+            position: finishedAhead + 1,
+            finishTimeSec: this.raceTimer,
+            driftScore: finalDrift,
+            didMeetTarget: wonByTarget,
+          });
+          return;
         }
         this.updateCheckpointGate();
       }
@@ -577,7 +544,7 @@ export class EventSystem {
     for (const r of this.aiRacers) {
       const rig = this.aiRigs.get(r.id);
       if (!rig) continue;
-      rig.root.position.set(r.x, 0, r.z);
+      rig.root.position.set(r.x, getGroundHeight(r.x, r.z), r.z);
       rig.root.rotation.y = r.heading + (r.driftVisualYaw ?? 0);
       for (const w of rig.wheels) w.rotation.x = -r.wheelSpin;
     }
@@ -639,7 +606,7 @@ export class EventSystem {
     const hasNext = this.activeEvent.type === 'circuit' || this.activeEvent.type === 'rival' || cpIdx + 1 < cps.length;
     const nextCp = hasNext ? cps[(cpIdx + 1) % cps.length] : null;
 
-    this.checkpointGate.position.set(cp.x, 0, cp.z);
+    this.checkpointGate.position.set(cp.x, getGroundHeight(cp.x, cp.z), cp.z);
     if (nextCp && (nextCp.x !== cp.x || nextCp.z !== cp.z)) {
       this.checkpointGate.rotation.y = Math.atan2(-(nextCp.x - cp.x), -(nextCp.z - cp.z));
     } else {
@@ -648,7 +615,7 @@ export class EventSystem {
     this.checkpointGate.visible = true;
 
     if (nextCp) {
-      this.nextCheckpointGate.position.set(nextCp.x, 0, nextCp.z);
+      this.nextCheckpointGate.position.set(nextCp.x, getGroundHeight(nextCp.x, nextCp.z), nextCp.z);
       const afterCp = cps[(cpIdx + 2) % cps.length];
       if (afterCp && (afterCp.x !== nextCp.x || afterCp.z !== nextCp.z)) {
         this.nextCheckpointGate.rotation.y = Math.atan2(-(afterCp.x - nextCp.x), -(afterCp.z - nextCp.z));
@@ -670,7 +637,9 @@ export class EventSystem {
     for (let i = 1; i <= count && instIdx < 60; i++) {
       const frac = i / (count + 1);
       if (this.playerCheckpoint === 0 && this.playerLap === 1 && segLen * frac < 20) continue;
-      _dummy.position.set(prevCp.x + segDx * frac, 0.065, prevCp.z + segDz * frac);
+      const rx = prevCp.x + segDx * frac;
+      const rz = prevCp.z + segDz * frac;
+      _dummy.position.set(rx, getGroundHeight(rx, rz) + 0.08, rz);
       _dummy.rotation.set(0, segHeading, 0);
       _dummy.scale.set(1, 1, 1);
       _dummy.updateMatrix();

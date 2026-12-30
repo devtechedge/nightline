@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { valueNoise1D } from '@/lib/game/rng';
+import { segmentIntersectsAABB } from '@/lib/game/police';
+import type { ColliderAABB } from '@/lib/game/physics';
 import type { CameraMode, VehiclePhysicsState } from '@/lib/game/types';
 
 const _targetPos = new THREE.Vector3();
@@ -6,8 +9,9 @@ const _targetLook = new THREE.Vector3();
 
 /**
  * Manages spring-damper rigs across all 6 camera modes with dynamic velocity /
- * steering look-ahead, speed-reactive FOV, micro-shake trauma, plus Photo Mode
- * free-cam orbit/pan/zoom.
+ * steering look-ahead, speed-sensitive lateral drift lag, AABB occlusion pull-in,
+ * rear-view look-back, speed-reactive FOV, deterministic value-noise shake,
+ * plus Photo Mode free-cam orbit/pan/zoom.
  */
 export class CameraSystem {
   public readonly camera: THREE.PerspectiveCamera;
@@ -86,12 +90,63 @@ export class CameraSystem {
     }
   }
 
+  /**
+   * Pulls chase camera toward the vehicle if a solid building/wall collider
+   * intersects the line of sight between player and desired camera position.
+   */
+  private resolveOcclusion(
+    px: number,
+    pz: number,
+    desiredX: number,
+    desiredZ: number,
+    colliders?: readonly ColliderAABB[],
+  ): { x: number; z: number } {
+    if (!colliders || colliders.length === 0) return { x: desiredX, z: desiredZ };
+    const dx = desiredX - px;
+    const dz = desiredZ - pz;
+    const fullDist = Math.hypot(dx, dz);
+    if (fullDist < 2.2) return { x: desiredX, z: desiredZ };
+
+    let blocked = false;
+    for (const c of colliders) {
+      if (c.height !== undefined && c.height < 2.4) continue;
+      if (segmentIntersectsAABB(px, pz, desiredX, desiredZ, c)) {
+        blocked = true;
+        break;
+      }
+    }
+    if (!blocked) return { x: desiredX, z: desiredZ };
+
+    // Binary search closest unobstructed fraction along the boom arm
+    let lo = 0.28;
+    let hi = 1.0;
+    for (let i = 0; i < 6; i++) {
+      const mid = (lo + hi) * 0.5;
+      const mx = px + dx * mid;
+      const mz = pz + dz * mid;
+      let hit = false;
+      for (const c of colliders) {
+        if (c.height !== undefined && c.height < 2.4) continue;
+        if (segmentIntersectsAABB(px, pz, mx, mz, c)) {
+          hit = true;
+          break;
+        }
+      }
+      if (hit) hi = mid;
+      else lo = mid;
+    }
+    const safeT = Math.max(0.28, lo - 0.04);
+    return { x: px + dx * safeT, z: pz + dz * safeT };
+  }
+
   public updateDriving(
     dt: number,
     elapsedSec: number,
     p: VehiclePhysicsState,
     shakeScale: number,
     overrideMode?: CameraMode,
+    colliders?: readonly ColliderAABB[],
+    lookBack = false,
   ): void {
     const mode = overrideMode ?? this.mode;
     const fwdX = -Math.sin(p.heading);
@@ -100,44 +155,69 @@ export class CameraSystem {
     const rightZ = -Math.sin(p.heading);
 
     this.trauma = Math.max(0, this.trauma - dt * 1.95);
-    const rumbleBoost = p.surface === 'rumble-strip' || p.surface === 'gravel' ? Math.min(0.12, p.speedKmh * 0.0005) : 0;
-    const shake = (this.trauma * this.trauma * 0.4 + rumbleBoost) * shakeScale;
+    const rumbleBoost =
+      p.surface === 'rumble-strip' || p.surface === 'gravel' ? Math.min(0.12, p.speedKmh * 0.0005) : 0;
+    const shake = (this.trauma * this.trauma * 0.36 + rumbleBoost) * shakeScale;
 
-    // Velocity & steering corner look-ahead
+    // Velocity & steering corner look-ahead + speed-sensitive lateral drift lag
     const lookAheadSide = THREE.MathUtils.clamp(p.steerAngle * 3.8 + p.driftAngleDeg * 0.045, -3.2, 3.2);
     const velMag = Math.max(1, Math.hypot(p.vx, p.vz));
-    const driftBlend = Math.min(0.32, Math.abs(p.driftAngleDeg) / 90);
+    const speedFactor = Math.min(1, p.speedKmh / 180);
+    const driftBlend = Math.min(0.38, (Math.abs(p.driftAngleDeg) / 85) * (0.65 + speedFactor * 0.35));
     const aimX = THREE.MathUtils.lerp(fwdX, p.vx / velMag, driftBlend);
     const aimZ = THREE.MathUtils.lerp(fwdZ, p.vz / velMag, driftBlend);
+    const driftLag = THREE.MathUtils.clamp((p.latG ?? 0) * -0.45 * speedFactor, -1.65, 1.65);
 
-    if (mode === 'chase' || mode === 'close-chase') {
+    if (lookBack && mode !== 'replay') {
+      const dist = mode === 'cockpit' || mode === 'hood' || mode === 'bumper' ? 0.6 : 7.6;
+      const height = mode === 'cockpit' || mode === 'hood' ? 1.4 : 2.95;
+      const desiredX = p.x + fwdX * dist;
+      const desiredZ = p.z + fwdZ * dist;
+      const occ = mode === 'chase' || mode === 'close-chase'
+        ? this.resolveOcclusion(p.x, p.z, desiredX, desiredZ, colliders)
+        : { x: desiredX, z: desiredZ };
+      this.camera.position.set(occ.x, p.y + height, occ.z);
+      this.camera.lookAt(p.x - fwdX * 26, p.y + 1.15, p.z - fwdZ * 26);
+    } else if (mode === 'chase' || mode === 'close-chase') {
       const dist = mode === 'chase' ? 8.1 + (p.speedKmh / 350) * 1.9 : 5.95 + (p.speedKmh / 360) * 0.85;
       const height = mode === 'chase' ? 3.2 : 2.28;
+      const rawX = p.x - aimX * dist + rightX * (p.steerAngle * -1.45 + driftLag);
+      const rawZ = p.z - aimZ * dist + rightZ * (p.steerAngle * -1.45 + driftLag);
+      const occ = this.resolveOcclusion(p.x, p.z, rawX, rawZ, colliders);
+      const pullRatio = Math.hypot(occ.x - p.x, occ.z - p.z) / Math.max(0.1, Math.hypot(rawX - p.x, rawZ - p.z));
       _targetPos.set(
-        p.x - aimX * dist + rightX * (p.steerAngle * -1.45),
-        p.y + height + (p.suspensionPitch * -0.45),
-        p.z - aimZ * dist + rightZ * (p.steerAngle * -1.45),
+        occ.x,
+        p.y + height + (1 - pullRatio) * 1.4 + p.suspensionPitch * -0.45,
+        occ.z,
       );
       _targetLook.set(
         p.x + aimX * 14.5 + rightX * lookAheadSide,
         p.y + 1.28,
         p.z + aimZ * 14.5 + rightZ * lookAheadSide,
       );
-      const damp = 1 - Math.exp(-9.8 * dt);
+      const damp = 1 - Math.exp(-(pullRatio < 0.92 ? 18 : 9.8) * dt);
       this.camPos.lerp(_targetPos, damp);
       this.camLook.lerp(_targetLook, damp);
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
     } else if (mode === 'hood') {
       this.camera.position.set(p.x + fwdX * 0.85, p.y + 1.28, p.z + fwdZ * 0.85);
-      this.camera.lookAt(p.x + fwdX * 30 + rightX * lookAheadSide, p.y + 1.0, p.z + fwdZ * 30 + rightZ * lookAheadSide);
+      this.camera.lookAt(
+        p.x + fwdX * 30 + rightX * lookAheadSide,
+        p.y + 1.0,
+        p.z + fwdZ * 30 + rightZ * lookAheadSide,
+      );
     } else if (mode === 'cockpit') {
       this.camera.position.set(
-        p.x - fwdX * 0.14 + rightX * -0.26,
-        p.y + 1.18,
-        p.z - fwdZ * 0.14 + rightZ * -0.26,
+        p.x - fwdX * 0.08 + rightX * -0.28,
+        p.y + 1.24 + p.suspensionPitch * -0.06,
+        p.z - fwdZ * 0.08 + rightZ * -0.28,
       );
-      this.camera.lookAt(p.x + fwdX * 26 + rightX * (lookAheadSide * 0.9), p.y + 1.05, p.z + fwdZ * 26 + rightZ * (lookAheadSide * 0.9));
+      this.camera.lookAt(
+        p.x + fwdX * 26 + rightX * (lookAheadSide * 0.85),
+        p.y + 0.85,
+        p.z + fwdZ * 26 + rightZ * (lookAheadSide * 0.85),
+      );
     } else if (mode === 'bumper') {
       this.camera.position.set(p.x + fwdX * 2.1, p.y + 0.62, p.z + fwdZ * 2.1);
       this.camera.lookAt(p.x + fwdX * 32, p.y + 0.55, p.z + fwdZ * 32);
@@ -145,13 +225,19 @@ export class CameraSystem {
       // Dynamic cinematic replay orbit
       const a = elapsedSec * 0.55;
       const dist = 9.5 + Math.sin(elapsedSec * 0.35) * 2.2;
-      this.camera.position.set(p.x + Math.sin(a) * dist, p.y + 3.6 + Math.cos(elapsedSec * 0.4) * 1.1, p.z + Math.cos(a) * dist);
+      this.camera.position.set(
+        p.x + Math.sin(a) * dist,
+        p.y + 3.6 + Math.cos(elapsedSec * 0.4) * 1.1,
+        p.z + Math.cos(a) * dist,
+      );
       this.camera.lookAt(p.x, p.y + 1.05, p.z);
     }
 
     if (shake > 0.001) {
-      this.camera.position.x += (Math.random() - 0.5) * shake;
-      this.camera.position.y += (Math.random() - 0.5) * shake;
+      const freq = 28;
+      this.camera.position.x += valueNoise1D(elapsedSec * freq + 3.1) * shake * 0.65;
+      this.camera.position.y += valueNoise1D(elapsedSec * freq + 17.7) * shake * 0.5;
+      this.camera.rotation.z += valueNoise1D(elapsedSec * freq * 0.7 + 41.3) * shake * 0.04;
     }
 
     const boostFov = (p.drafting ?? 0) * 3.5 + (p.nitrousActive ? 8.5 : 0);

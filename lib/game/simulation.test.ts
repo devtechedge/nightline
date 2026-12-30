@@ -2,13 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getVehicleSpec } from '../data/vehicles';
 import { computeDynoCurve, computeVehicleStats, DEFAULT_UPGRADES } from '../data/upgrades';
-import { getSurfaceAt } from '../data/districts';
+import {
+  COVER_ZONES,
+  getGroundHeight,
+  getSurfaceAt,
+  isInCoverZone,
+  ROAD_GRID_LINES,
+} from '../data/districts';
+import { SeededRng, valueNoise1D } from './rng';
 import { SpatialHashGrid } from './spatialHash';
 import {
   bankPendingDriftScore,
   computeDraftFactor,
   createInitialDragState,
   createInitialPhysicsState,
+  getAssistTuning,
   stepDragRace,
   stepVehiclePhysics,
 } from './physics';
@@ -38,6 +46,10 @@ import { applyRaceResultToSave, evaluateRaceResult } from './progression';
 import { createDefaultSave, importSaveJson, validateAndMigrateSave } from './storage';
 import { RACE_EVENTS } from '../data/events';
 import { InputState, type ReplayFrame } from './types';
+import { createDragMachine, stepDragMachine } from './systems/events/dragMachine';
+import { createExtractionState, stepExtractionState } from './systems/events/extractionMachine';
+import { createDriftEventMachine, stepDriftEventMachine } from './systems/events/driftEventMachine';
+import { isPointInsidePropOBB } from './systems/WorldActivitySystem';
 
 function neutralInput(overrides: Partial<InputState> = {}): InputState {
   return {
@@ -841,6 +853,135 @@ test('AI racer commits to overtake side and drafts behind a lead car', () => {
   });
   assert.ok(rAvoid.overtakeSide === 1 || rAvoid.overtakeSide === -1);
   assert.ok((rAvoid.overtakeTimer ?? 0) > 0.9);
+});
+
+test('SeededRng and valueNoise1D are deterministic and bounded', () => {
+  const r1 = new SeededRng(0x1234abcd);
+  const r2 = new SeededRng(0x1234abcd);
+  const seq1 = Array.from({ length: 8 }, () => r1.next());
+  const seq2 = Array.from({ length: 8 }, () => r2.next());
+  assert.deepEqual(seq1, seq2);
+  assert.ok(seq1.every((v) => v >= 0 && v < 1));
+
+  const n1 = valueNoise1D(3.45, 77);
+  const n2 = valueNoise1D(3.45, 77);
+  assert.equal(n1, n2);
+  assert.ok(n1 >= -1 && n1 <= 1);
+});
+
+test('pure event state machines (drag, extraction, drift) transition deterministically', () => {
+  const dragEvent = RACE_EVENTS.find((e) => e.type === 'drag') ?? RACE_EVENTS[0];
+  const dm1 = createDragMachine(dragEvent, 999);
+  const dm2 = createDragMachine(dragEvent, 999);
+  assert.equal(dm1.opponentTime, dm2.opponentTime);
+  let drag = dm1;
+  for (let i = 0; i < 40; i++) {
+    drag = stepDragMachine(drag, 0.1, 1, 0.85, drag.startX, drag.startZ).state;
+  }
+  assert.equal(drag.drag.phase, 'launched');
+
+  const extEvent = RACE_EVENTS.find((e) => e.type === 'extraction') ?? RACE_EVENTS[0];
+  let ext = createExtractionState(extEvent);
+  const rec = stepExtractionState(ext, 1, ext.lockupPos.x, ext.lockupPos.z);
+  assert.equal(rec.justRecovered, true);
+  assert.equal(rec.state.phase, 'extract');
+  ext = rec.state;
+  const done = stepExtractionState(ext, 1, ext.extractionPos.x, ext.extractionPos.z);
+  assert.equal(done.finished, true);
+  assert.equal(done.success, true);
+
+  const driftEvent = { ...RACE_EVENTS[0], type: 'drift' as const, laps: 1, targetScore: 1000, checkpoints: [{ x: 0, z: 0 }, { x: 100, z: 0 }] };
+  const dr0 = createDriftEventMachine(driftEvent);
+  const dr1 = stepDriftEventMachine(dr0, 0, 0, 400);
+  assert.equal(dr1.checkpointAdvanced, true);
+  assert.equal(dr1.finished, false);
+  const dr2 = stepDriftEventMachine(dr1.state, 100, 0, 1200);
+  assert.equal(dr2.finished, true);
+  assert.equal(dr2.didMeetTarget, true);
+});
+
+test('weighted A* routing detours around avoided Pursuit Breaker hazards', () => {
+  const direct = pickNextRoadGridWaypoint(0, 0, 480, 0);
+  assert.equal(direct.x, 240);
+  assert.equal(direct.z, 0);
+
+  const detour = pickNextRoadGridWaypoint(0, 0, 480, 0, {
+    avoidedPoints: [{ x: 240, z: 0, radius: 55 }],
+  });
+  assert.ok(
+    !(detour.x === 240 && detour.z === 0),
+    `expected weighted A* to detour around blocked (240,0), got (${detour.x},${detour.z})`,
+  );
+  assert.ok(ROAD_GRID_LINES.includes(detour.x) && ROAD_GRID_LINES.includes(detour.z));
+});
+
+test('COVER_ZONES detects alley hiding spots and getGroundHeight keeps intersections and airport flat', () => {
+  assert.ok(COVER_ZONES.length >= 4);
+  const first = COVER_ZONES[0];
+  assert.ok(isInCoverZone((first.minX + first.maxX) * 0.5, (first.minZ + first.maxZ) * 0.5) !== null);
+  assert.equal(isInCoverZone(0, 0), null);
+
+  for (const x of ROAD_GRID_LINES) {
+    for (const z of ROAD_GRID_LINES) {
+      assert.equal(getGroundHeight(x, z), 0, `expected flat intersection at (${x},${z})`);
+    }
+  }
+  assert.equal(getGroundHeight(240, 480), 0);
+  assert.ok(getGroundHeight(-360, -360) > 0.5, 'expected Crown Heights terrain rise');
+  assert.ok(getGroundHeight(360, -120) >= 0, 'expected non-negative Meridian Coast elevation');
+});
+
+test('getAssistTuning orders Arcade/Street/Sim-Lite and isPointInsidePropOBB respects rotation', () => {
+  const arcade = getAssistTuning('arcade');
+  const street = getAssistTuning('street');
+  const sim = getAssistTuning('sim-lite');
+  assert.ok(arcade.tcsGripScale > street.tcsGripScale && street.tcsGripScale > sim.tcsGripScale);
+  assert.ok(arcade.driftAssistScale > street.driftAssistScale && street.driftAssistScale > sim.driftAssistScale);
+
+  assert.equal(isPointInsidePropOBB(0, 5, 0, 0, 0, 4, 6), true);
+  assert.equal(isPointInsidePropOBB(5, 0, 0, 0, 0, 4, 6), false);
+  assert.equal(isPointInsidePropOBB(5, 0, 0, 0, Math.PI / 2, 4, 6), true);
+  assert.equal(isPointInsidePropOBB(0, 5, 0, 0, Math.PI / 2, 4, 6), false);
+});
+
+test('storage migrates legacy saves with default assistPreset and worldProgress', () => {
+  const base = createDefaultSave();
+  const legacy: Record<string, unknown> = { ...base };
+  delete legacy.worldProgress;
+  const legacySettings = { ...base.settings };
+  delete (legacySettings as { assistPreset?: unknown }).assistPreset;
+  legacy.settings = legacySettings;
+
+  const migrated = validateAndMigrateSave(legacy);
+  assert.equal(migrated.settings.assistPreset, 'street');
+  assert.ok(Array.isArray(migrated.worldProgress?.clearedTrapIds));
+  assert.ok(Array.isArray(migrated.worldProgress?.discoveredDistrictIds));
+});
+
+test('Heat 3+ roadblock center gap breach awards cash and preserves breaker bonus', () => {
+  const police = createInitialPoliceSystem();
+  addHeat(police, 340);
+  const player = createInitialPhysicsState(0, 0, 0);
+  player.speedKmh = 180;
+  police.roadblockActive = true;
+  police.roadblocks = [
+    {
+      id: 'rb-test',
+      x: 0,
+      z: 0,
+      heading: 0,
+      width: 18,
+      gapOffset: 0,
+      gapWidth: 6.5,
+      active: true,
+      smashed: false,
+    },
+  ];
+  const res = stepPoliceSystem(police, player, 1 / 60, 'street', false, false);
+  assert.equal(res.roadblockSmashed, true);
+  assert.ok((res.roadblockBonusCash ?? 0) >= 1200);
+  assert.equal(police.roadblocks[0].smashed, true);
+  assert.ok((police.breakerBonusCash ?? 0) >= (res.roadblockBonusCash ?? 0));
 });
 
 

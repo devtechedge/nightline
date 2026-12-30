@@ -14,6 +14,7 @@ export type ScreenId =
 export type WeatherMode = 'clear-night' | 'light-rain' | 'heavy-rain' | 'sunset' | 'day';
 export type QualityProfile = 'high' | 'balanced' | 'performance';
 export type DifficultyLevel = 'rookie' | 'street' | 'apex';
+export type AssistPreset = 'arcade' | 'street' | 'sim-lite';
 export type TimeOfDay = 'day' | 'night';
 export type PerformanceClass = 'D' | 'C' | 'B' | 'A' | 'S' | 'S+';
 
@@ -240,6 +241,17 @@ export interface DistrictDef {
   description: string;
 }
 
+export interface CoverZoneDef {
+  id: string;
+  name: string;
+  district: DistrictId;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  ceilingHeight: number;
+}
+
 export interface RivalDef {
   id: string;
   name: string;
@@ -430,6 +442,31 @@ export interface PoliceSystemState {
   chopperZ?: number;
   chopperHeading?: number;
   spikeStrips?: SpikeStripState[];
+  roadblocks?: PoliceRoadblockState[];
+}
+
+export interface PoliceRoadblockState {
+  id: string;
+  x: number;
+  z: number;
+  heading: number;
+  width: number;
+  gapOffset: number; // local X offset of smashable plywood/cone gap
+  gapWidth: number;
+  smashed: boolean;
+  active: boolean;
+}
+
+export interface OutrunDuelState {
+  active: boolean;
+  rivalName: string;
+  rivalVehicleId: string;
+  distanceDeltaM: number; // +300m to win, -300m to lose
+  targetDistanceM: number;
+  timeElapsed: number;
+  rewardCash: number;
+  rewardRep: number;
+  leading: boolean;
 }
 
 export interface DragState {
@@ -609,6 +646,7 @@ export interface HudSnapshot {
   ghostDeltaMs?: number | null;
   repairFlash?: boolean;
   outrunTargetName?: string | null;
+  outrunDuel?: OutrunDuelState | null;
   replayState?: ReplayHudState | null;
   photoMode?: PhotoModeState | null;
   hudDensity?: HudDensity;
@@ -623,6 +661,7 @@ export interface GameSettings {
   quality: QualityProfile;
   weather: WeatherMode;
   difficulty: DifficultyLevel;
+  assistPreset?: AssistPreset;
   manualTransmission: boolean;
   speedUnit: 'kmh' | 'mph';
   showMinimap: boolean;
@@ -662,6 +701,14 @@ export interface PlayerStats {
   totalCashEarned: number;
 }
 
+export interface WorldProgress {
+  clearedTrapIds: string[];
+  clearedDriftZoneIds: string[];
+  smashedBillboardIds: string[];
+  jumpedRampIds: string[];
+  discoveredDistrictIds: DistrictId[];
+}
+
 export interface SaveDataV1 {
   version: 1;
   playerName: string;
@@ -673,5 +720,6 @@ export interface SaveDataV1 {
   achievements: string[];
   stats: PlayerStats;
   settings: GameSettings;
+  worldProgress?: WorldProgress;
   savedAt: string;
 }

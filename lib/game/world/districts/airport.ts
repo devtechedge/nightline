@@ -53,17 +53,108 @@ export function buildAirportControlTower(
   const arm = new THREE.Mesh(armGeo, concreteMat);
   const lampA = new THREE.Mesh(lampGeo, beaconMat);
   lampA.position.x = 5.0;
-  const lampB = new THREE.Mesh(lampGeo, new THREE.MeshBasicMaterial({ color: 0x34d399 }));
+  const lampBMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+  const lampB = new THREE.Mesh(lampGeo, lampBMat);
   lampB.position.x = -5.0;
   beaconPivot.add(arm, lampA, lampB);
 
   towerGroup.add(shaft, cab, roof, beaconPivot);
   group.add(towerGroup);
-  disposables.push(concreteMat, glassMat, beaconMat, shaftGeo, cabGeo, roofGeo, armGeo, lampGeo);
+
+  // Runway painted centerline & threshold piano keys along z = 480
+  const markMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.78 });
+  const centerGeo = new THREE.PlaneGeometry(11, 0.7);
+  for (let x = 135; x <= 440; x += 26) {
+    const dash = new THREE.Mesh(centerGeo, markMat);
+    dash.rotation.x = -Math.PI / 2;
+    dash.position.set(x, 0.055, 480);
+    group.add(dash);
+  }
+  const threshGeo = new THREE.PlaneGeometry(8.5, 1.3);
+  for (let i = -3; i <= 3; i++) {
+    const key = new THREE.Mesh(threshGeo, markMat);
+    key.rotation.x = -Math.PI / 2;
+    key.position.set(122, 0.056, 480 + i * 2.6);
+    group.add(key);
+  }
+
+  // Sequential flashing ALS approach lights leading into runway threshold
+  const alsGeo = new THREE.SphereGeometry(0.45, 6, 6);
+  const alsMats: THREE.MeshBasicMaterial[] = [];
+  for (let i = 0; i < 6; i++) {
+    const m = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    alsMats.push(m);
+    const l = new THREE.Mesh(alsGeo, m);
+    l.position.set(35 + i * 14, 0.65, 480);
+    group.add(l);
+  }
+
+  // Wind sock near apron
+  const sockPoleGeo = new THREE.CylinderGeometry(0.12, 0.16, 7.5, 6);
+  const sockGeo = new THREE.ConeGeometry(0.55, 2.8, 8);
+  const sockMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.6 });
+  const sockPole = new THREE.Mesh(sockPoleGeo, concreteMat);
+  sockPole.position.set(295, 3.75, 435);
+  const sockPivot = new THREE.Group();
+  sockPivot.position.set(295, 7.3, 435);
+  const sock = new THREE.Mesh(sockGeo, sockMat);
+  sock.rotation.z = -Math.PI / 2;
+  sock.position.x = 1.4;
+  sockPivot.add(sock);
+  group.add(sockPole, sockPivot);
+
+  // Second slow-taxiing airliner on the apron
+  const taxiJet = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.45 });
+  const fuseGeo = new THREE.BoxGeometry(2.6, 2.2, 22);
+  const wingGeo = new THREE.BoxGeometry(24, 0.4, 4.2);
+  const tailGeo = new THREE.BoxGeometry(0.45, 4.2, 3.4);
+  const fuse = new THREE.Mesh(fuseGeo, hullMat);
+  fuse.position.y = 2.6;
+  const wings = new THREE.Mesh(wingGeo, hullMat);
+  wings.position.y = 2.2;
+  const tail = new THREE.Mesh(tailGeo, sockMat);
+  tail.position.set(0, 4.8, 9.2);
+  taxiJet.add(fuse, wings, tail);
+  taxiJet.position.set(260, 0, 522);
+  taxiJet.rotation.y = Math.PI / 2;
+  group.add(taxiJet);
+
+  disposables.push(
+    concreteMat,
+    glassMat,
+    beaconMat,
+    lampBMat,
+    shaftGeo,
+    cabGeo,
+    roofGeo,
+    armGeo,
+    lampGeo,
+    markMat,
+    centerGeo,
+    threshGeo,
+    alsGeo,
+    ...alsMats,
+    sockPoleGeo,
+    sockGeo,
+    sockMat,
+    hullMat,
+    fuseGeo,
+    wingGeo,
+    tailGeo,
+  );
 
   return {
     update: (elapsed: number) => {
       beaconPivot.rotation.y = elapsed * 1.45;
+      const activeIdx = Math.floor(elapsed * 4.5) % alsMats.length;
+      for (let i = 0; i < alsMats.length; i++) {
+        alsMats[i].color.setHex(i === activeIdx ? 0xfef08a : 0x0c4a6e);
+      }
+      sockPivot.rotation.y = 0.2 + Math.sin(elapsed * 1.6) * 0.28;
+      // Gentle taxi loop along south apron edge
+      const tx = 175 + ((elapsed * 6.5) % 270);
+      taxiJet.position.x = tx;
     },
   };
 }

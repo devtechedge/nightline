@@ -1,4 +1,5 @@
 import { AudioEngine } from '@/lib/game/audio';
+import { SeededRng } from '@/lib/game/rng';
 import type { ParticleSystem } from '@/lib/game/systems/ParticleSystem';
 import type {
   GameSettings,
@@ -19,6 +20,7 @@ export class AudioDirector {
   private backfireCooldown = 0;
   private thunderTimer = 14;
   private lightningFlash = 0;
+  private readonly rng = new SeededRng(0x41b09e2f);
 
   public getLightningFlash(): number {
     return this.lightningFlash;
@@ -108,7 +110,7 @@ export class AudioDirector {
       if (this.thunderTimer <= 0) {
         this.engine.playThunder();
         this.lightningFlash = 1.0;
-        this.thunderTimer = 14 + Math.random() * 12;
+        this.thunderTimer = this.rng.range(14, 26);
       }
     } else {
       this.thunderTimer = 14;

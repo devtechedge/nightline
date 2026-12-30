@@ -1,4 +1,5 @@
 import {
+  AssistPreset,
   ComputedVehicleStats,
   DragState,
   InputState,
@@ -115,6 +116,42 @@ function getTorqueCurve(rpmNorm: number): number {
   return Math.max(0.68, 1.04 - (x - 0.75) * 1.15);
 }
 
+export interface AssistTuning {
+  tcsGripScale: number;
+  absWetBrakeMult: number;
+  driftAssistScale: number;
+  counterSteerGain: number;
+  spinDampMult: number;
+}
+
+export function getAssistTuning(preset: AssistPreset = 'street'): AssistTuning {
+  if (preset === 'arcade') {
+    return {
+      tcsGripScale: 1.12,
+      absWetBrakeMult: 1.0,
+      driftAssistScale: 1.25,
+      counterSteerGain: 0.032,
+      spinDampMult: 1.4,
+    };
+  }
+  if (preset === 'sim-lite') {
+    return {
+      tcsGripScale: 0.92,
+      absWetBrakeMult: 0.82,
+      driftAssistScale: 0.9,
+      counterSteerGain: 0.008,
+      spinDampMult: 0.78,
+    };
+  }
+  return {
+    tcsGripScale: 1.0,
+    absWetBrakeMult: 0.94,
+    driftAssistScale: 1.0,
+    counterSteerGain: 0.022,
+    spinDampMult: 1.0,
+  };
+}
+
 export interface PhysicsStepOptions {
   dt: number;
   spec: VehicleSpec;
@@ -122,6 +159,7 @@ export interface PhysicsStepOptions {
   input: InputState;
   weather: WeatherMode;
   manualTransmission: boolean;
+  assistPreset?: AssistPreset;
   colliders?: ColliderAABB[];
   colliderGrid?: SpatialHashGrid<ColliderAABB>;
   disableMovement?: boolean;
@@ -140,6 +178,7 @@ export function stepVehiclePhysics(
   opts: PhysicsStepOptions,
 ): PhysicsStepResult {
   const { dt, spec, stats, input, weather, manualTransmission, disableMovement } = opts;
+  const assist = getAssistTuning(opts.assistPreset ?? 'street');
   const h = spec.handling;
   const maxGears = h.gearRatios.length;
 
@@ -208,7 +247,7 @@ export function stepVehiclePhysics(
   const damageFactor = 1 - state.damage * 0.22;
   // Physical weight transfer shifts available grip slightly under dive/squat/roll
   const loadTransferPenalty = Math.max(0.86, 1 - Math.abs(state.suspensionRoll) * 0.55 - Math.abs(state.suspensionPitch) * 0.45);
-  const effectiveGrip = stats.effectiveGrip * surf.friction * tempPenalty * punctureMult * loadTransferPenalty;
+  const effectiveGrip = stats.effectiveGrip * surf.friction * tempPenalty * punctureMult * loadTransferPenalty * assist.tcsGripScale;
 
   // Automatic transmission shifting
   if (!manualTransmission && state.shiftCooldown <= 0) {
@@ -306,7 +345,7 @@ export function stepVehiclePhysics(
   if (input.brake > 0.02) {
     if (forwardSpeed > 1.5) {
       state.braking = true;
-      const brakeSurface = surf.friction * (surf.type === 'puddle' ? 0.85 : 1.0);
+      const brakeSurface = surf.friction * (surf.type === 'puddle' ? 0.85 * assist.absWetBrakeMult : 1.0);
       accelFwd -= 34 * stats.effectiveBrake * brakeSurface * input.brake;
     } else {
       reversing = true;
@@ -333,7 +372,7 @@ export function stepVehiclePhysics(
   const maxSteerAngle = spec.geometry.isBike ? 0.54 : 0.46;
   const counterAssist =
     absFwd > 14 && Math.abs(lateralSpeed) > 3.2 && input.steer === 0
-      ? Math.max(-0.22, Math.min(0.22, -lateralSpeed * 0.022))
+      ? Math.max(-0.24, Math.min(0.24, -lateralSpeed * assist.counterSteerGain))
       : 0;
   const targetSteer = (input.steer + counterAssist) * maxSteerAngle * steerSpeedFactor;
   state.steerAngle += (targetSteer - state.steerAngle) * Math.min(1, dt * (input.steer !== 0 ? 11.5 : 14));
@@ -352,12 +391,16 @@ export function stepVehiclePhysics(
     absFwd > 18 && input.throttle < 0.08 && Math.abs(input.steer) > 0.25 ? 1.14 : 1.0;
   const trailBrakeRotate =
     state.braking && Math.abs(input.steer) > 0.2 && absFwd > 14 ? 1.16 : 1.0;
-  const driftYawBonus = input.handbrake ? 1.55 : isSlipping ? 1.22 + h.oversteerBias * 0.45 : 1.0;
+  const driftYawBonus = input.handbrake
+    ? 1.55 * assist.driftAssistScale
+    : isSlipping
+      ? (1.22 + h.oversteerBias * 0.45) * assist.driftAssistScale
+      : 1.0;
   const targetAngVel =
     input.steer * yawScale * steerSpeedFactor * driftYawBonus * liftOffRotate * trailBrakeRotate * speedRatioForTurn * directionSign;
 
-  // Decay collision spin torque naturally
-  state.spinTorque = (state.spinTorque ?? 0) * Math.exp(-5.5 * dt);
+  // Decay collision spin torque naturally (higher damping in Arcade mode)
+  state.spinTorque = (state.spinTorque ?? 0) * Math.exp(-5.5 * assist.spinDampMult * dt);
   const yawResp = isSlipping ? 6.5 : 11.2;
   state.angularVel += (targetAngVel - state.angularVel) * Math.min(1, dt * yawResp);
   state.heading += (state.angularVel + (state.spinTorque ?? 0)) * dt;

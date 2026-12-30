@@ -13,6 +13,12 @@ import {
   createUnderglowTexture,
 } from '@/lib/game/textures';
 
+export interface CockpitRigHandle {
+  group: THREE.Group;
+  update: (physics: import('@/lib/game/types').VehiclePhysicsState, redlineRpm: number) => void;
+  dispose: () => void;
+}
+
 export interface VehicleRig {
   root: THREE.Group;
   bodyGroup: THREE.Group;
@@ -28,6 +34,8 @@ export interface VehicleRig {
   policeLightBlue?: THREE.MeshStandardMaterial;
   bodyPaintMat: THREE.MeshPhysicalMaterial;
   isBike: boolean;
+  cockpit?: CockpitRigHandle;
+  setCockpitView?: (active: boolean) => void;
   setDamageLevel?: (damage: number) => void;
   setLod?: (tier: 0 | 1 | 2) => void;
   dispose: () => { geometries: number; materials: number };
@@ -37,6 +45,7 @@ export interface VehicleBuildOptions {
   isPolice?: boolean;
   policeArchetype?: 'interceptor' | 'enforcer' | 'phantom';
   hideBeams?: boolean;
+  enableCockpit?: boolean;
 }
 
 /**

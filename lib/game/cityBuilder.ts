@@ -16,10 +16,10 @@ import { buildSharedProps } from '@/lib/game/world/sharedProps';
 import { buildStreetFurniture } from '@/lib/game/world/streetFurniture';
 import { buildSkylineAndBridge } from '@/lib/game/world/skylineAndBridge';
 import { buildPedestrians } from '@/lib/game/world/pedestrians';
-import { buildDowntownBlock } from '@/lib/game/world/districts/downtown';
+import { buildDowntownBlock, buildDowntownLandmarks } from '@/lib/game/world/districts/downtown';
 import { buildNeonQuarterBlock, buildNeonSteamVents } from '@/lib/game/world/districts/neonQuarter';
-import { buildMeridianCoastBlock } from '@/lib/game/world/districts/meridianCoast';
-import { buildCrownHeightsBlock } from '@/lib/game/world/districts/crownHeights';
+import { buildMeridianCoastBlock, buildMeridianCoastLandmarks } from '@/lib/game/world/districts/meridianCoast';
+import { buildCrownHeightsBlock, buildCrownHeightsLandmarks } from '@/lib/game/world/districts/crownHeights';
 import { buildAirportBlock, buildAirportControlTower } from '@/lib/game/world/districts/airport';
 import type { DistrictBuildContext, InstXform, TowerShape } from '@/lib/game/world/districts/types';
 
@@ -341,6 +341,9 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   const harbor = buildHarborContainers(group, colliders, disposables);
   const neonSteam = buildNeonSteamVents(group, disposables);
   const airportTower = buildAirportControlTower(group, disposables);
+  const downtownLandmarks = buildDowntownLandmarks(group, disposables);
+  const coastLandmarks = buildMeridianCoastLandmarks(group, disposables);
+  buildCrownHeightsLandmarks(group, disposables);
   const { animatedBillboards, eventMarkers, sigGreenMat, sigRedMat, canopyMat, trunkMat } = buildSharedProps(
     group,
     disposables,
@@ -582,6 +585,8 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       harbor.updateCranes(elapsed);
       neonSteam.update(elapsed);
       airportTower.update(elapsed);
+      downtownLandmarks.update(elapsed);
+      coastLandmarks.update(elapsed);
       sky.uniforms.uLightning.value = lightningFlash;
     },
     getSignalPhase: getTrafficSignalPhase,

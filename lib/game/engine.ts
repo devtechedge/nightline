@@ -3,7 +3,6 @@ import {
   CameraMode,
   HudDensity,
   HudSnapshot,
-  MinimapBlip,
   PhotoLut,
   PhotoModeState,
   RaceEventDef,
@@ -25,7 +24,7 @@ import { buildVehicleMesh, clearVehicleTextureCaches, disposeObjectTree, Vehicle
 import { InputManager, VirtualTouchInput } from '@/lib/game/input';
 import { getVehicleSpec } from '@/lib/data/vehicles';
 import { computeVehicleStats, createDefaultCustomization, DEFAULT_UPGRADES } from '@/lib/data/upgrades';
-import { getDistrictAt, ROAD_GRID_LINES } from '@/lib/data/districts';
+import { getDistrictAt, isInCoverZone, ROAD_GRID_LINES } from '@/lib/data/districts';
 import { RACE_EVENTS } from '@/lib/data/events';
 import { SpatialHashGrid } from '@/lib/game/spatialHash';
 import { RendererSystem } from '@/lib/game/systems/RendererSystem';
@@ -42,6 +41,9 @@ import { PursuitDirector } from '@/lib/game/systems/PursuitDirector';
 import { WorldActivitySystem } from '@/lib/game/systems/WorldActivitySystem';
 import { EventSystem } from '@/lib/game/systems/EventSystem';
 import { GarageShowroom } from '@/lib/game/systems/GarageShowroom';
+import { buildHudSnapshot } from '@/lib/game/systems/HudSnapshotBuilder';
+import { InputRouter } from '@/lib/game/systems/InputRouter';
+import { ModeController, type EngineMode } from '@/lib/game/systems/ModeController';
 
 const CAMERA_MODES: CameraMode[] = ['chase', 'close-chase', 'hood', 'cockpit', 'bumper', 'replay'];
 const FIXED_PHYSICS_DT = 1 / 120;
@@ -56,12 +58,13 @@ export interface EngineCallbacks {
   onDistanceTick: (deltaKm: number, topSpeed: number) => void;
   onMuteToggle: () => void;
   onWebglError: (message: string) => void;
-  onWorldActivityBonus?: (cash: number, label: string) => void;
+  onContextLost?: () => void;
+  onContextRestored?: () => void;
+  onWorldActivityBonus?: (cash: number, label: string, rep?: number) => void;
+  onWorldProgress?: (kind: 'trap' | 'drift' | 'billboard' | 'ramp' | 'district', id: string) => void;
   onRadioEvent?: (reason: string, context: string) => void;
   onPhotoCapture?: (dataUrl: string) => void;
 }
-
-type EngineMode = 'title' | 'driving' | 'garage' | 'paused';
 
 export class NightlineEngine {
   private readonly container: HTMLElement;
@@ -82,6 +85,8 @@ export class NightlineEngine {
   private activitySys!: WorldActivitySystem;
   private eventSys!: EventSystem;
   private garageSys!: GarageShowroom;
+  private inputRouter = new InputRouter();
+  private modeCtrl = new ModeController();
 
   private scene!: THREE.Scene;
   private city!: CityBuildResult;
@@ -162,6 +167,8 @@ export class NightlineEngine {
         container: this.container,
         quality: this.save.settings.quality,
         onWebglError: this.callbacks.onWebglError,
+        onContextLost: this.callbacks.onContextLost,
+        onContextRestored: this.callbacks.onContextRestored,
       });
     } catch {
       this.callbacks.onWebglError('WebGL2 is unavailable on this browser. Please enable hardware acceleration.');
@@ -207,6 +214,7 @@ export class NightlineEngine {
     }
 
     this.input.attach();
+    this.inputRouter.attach();
     window.addEventListener('resize', this.onResize);
     this.rendererSys.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
@@ -283,7 +291,9 @@ export class NightlineEngine {
       this.scene.remove(this.playerRig.root);
       this.playerRig.dispose();
     }
-    this.playerRig = buildVehicleMesh(this.activeSpec, this.activeCustom);
+    this.playerRig = buildVehicleMesh(this.activeSpec, this.activeCustom, {
+      enableCockpit: !this.activeSpec.geometry.isBike,
+    });
     this.fxSys.applyRigLighting(this.playerRig, this.save.settings.weather);
     this.playerRig.root.position.set(this.physics.x, this.physics.y, this.physics.z);
     this.playerRig.root.rotation.y = this.physics.heading;
@@ -291,28 +301,37 @@ export class NightlineEngine {
   }
 
   public setMode(mode: EngineMode): void {
-    const prevMode = this.mode;
     this.mode = mode;
-    const inGarage = mode === 'garage';
-    this.city.group.visible = !inGarage;
-    this.playerRig.root.visible = !inGarage;
-    this.garageSys.setVisible(inGarage);
-    this.envSys.setGarageMode(inGarage, this.rendererSys.bloomPass);
-    if (inGarage) {
-      this.garageSys.showVehicle(this.activeSpec, this.activeCustom);
+    if (mode !== 'driving') {
+      if (this.playerRig?.setCockpitView) this.playerRig.setCockpitView(false);
+      else if (this.playerRig?.cockpit) this.playerRig.cockpit.group.visible = false;
     }
-    if (mode === 'driving') {
-      this.audioDir.unlock();
-      this.input.clear();
-      if (prevMode === 'title') {
-        this.physics.heading = 0;
-        this.prevHeading = 0;
-        this.playerRig.root.rotation.y = 0;
-      }
-      if (prevMode === 'title' || prevMode === 'garage') {
-        this.camSys.snapBehind(this.physics.x, this.physics.y, this.physics.z, this.physics.heading);
-      }
-    }
+    this.modeCtrl.setMode({
+      mode,
+      cityVisible: (v) => {
+        this.city.group.visible = v;
+      },
+      playerRig: this.playerRig,
+      garageSys: this.garageSys,
+      envSys: this.envSys,
+      bloomPass: this.rendererSys.bloomPass,
+      camSys: this.camSys,
+      physics: this.physics,
+      activeSpec: this.activeSpec,
+      activeCustom: this.activeCustom,
+      onEnterDriving: (snapCam, resetHeading) => {
+        this.audioDir.unlock();
+        this.input.clear();
+        if (resetHeading) {
+          this.physics.heading = 0;
+          this.prevHeading = 0;
+          this.playerRig.root.rotation.y = 0;
+        }
+        if (snapCam) {
+          this.camSys.snapBehind(this.physics.x, this.physics.y, this.physics.z, this.physics.heading);
+        }
+      },
+    });
   }
 
   public unlockAudio(): void {
@@ -338,22 +357,18 @@ export class NightlineEngine {
   }
 
   public enterPhotoMode(): void {
-    this.photoState = { ...this.photoState, active: true, hideHud: false };
-    this.camSys.photoActive = true;
-    this.camSys.photoFov = this.photoState.fov;
-    this.camSys.photoYaw = this.physics.heading + 0.65;
+    this.modeCtrl.enterPhotoMode(this.camSys, this.physics.heading);
+    this.photoState = this.modeCtrl.photoState;
   }
 
   public exitPhotoMode(): void {
-    this.photoState = { ...this.photoState, active: false, hideHud: false };
-    this.camSys.photoActive = false;
+    this.modeCtrl.exitPhotoMode(this.camSys);
+    this.photoState = this.modeCtrl.photoState;
   }
 
   public setPhotoModeParams(partial: Partial<PhotoModeState>): void {
-    this.photoState = { ...this.photoState, ...partial };
-    if (typeof partial.fov === 'number') {
-      this.camSys.photoFov = Math.max(24, Math.min(92, partial.fov));
-    }
+    this.modeCtrl.setPhotoParams(this.camSys, partial);
+    this.photoState = this.modeCtrl.photoState;
   }
 
   public capturePhotoDataUrl(): string {
@@ -580,23 +595,7 @@ export class NightlineEngine {
     }
 
     if (this.replaySys.active) {
-      const f = this.replaySys.step(dt);
-      if (f) {
-        this.playerRig.root.position.set(f.x, f.y, f.z);
-        this.playerRig.root.rotation.y = f.heading;
-        this.playerRig.bodyGroup.rotation.x = this.playerRig.isBike ? -f.wheelieAngle : f.pitch;
-        this.playerRig.bodyGroup.rotation.z = this.playerRig.isBike ? f.bikeLean : f.roll;
-        for (const w of this.playerRig.wheels) w.rotation.x = -f.wheelSpin;
-        for (const fp of this.playerRig.frontWheelPivots) fp.rotation.y = f.steer;
-        for (const bm of this.playerRig.brakeLightMats) bm.emissiveIntensity = f.braking ? 5.2 : 1.8;
-        this.camSys.updateDriving(
-          dt,
-          this.elapsedSec,
-          { ...this.physics, x: f.x, y: f.y, z: f.z, heading: f.heading, speedKmh: f.speedKmh, steerAngle: f.steer, nitrousActive: f.nitrousActive },
-          0,
-          this.replaySys.cameraPreset,
-        );
-      }
+      this.modeCtrl.applyReplayFrame(dt, this.elapsedSec, this.replaySys, this.playerRig, this.camSys, this.physics);
       this.rendererSys.render();
       this.hudTimer += dt;
       if (this.hudTimer >= 0.08) {
@@ -611,17 +610,21 @@ export class NightlineEngine {
     if (this.hitStopTimer > 0) this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
 
     const input = this.input.poll();
-    if (input.pause) this.callbacks.onPauseRequest();
-    if (input.cameraCycle) this.cycleCamera();
-    if (input.reset) this.resetPlayerVehicle();
-    if (input.muteToggle) this.callbacks.onMuteToggle();
-    if (input.photoMode) this.enterPhotoMode();
-    if (input.flashLights) this.headlightFlashTimer = 0.28;
-    if (input.radioToggle) {
-      const nextRadio = !(this.save.settings.radioEnabled ?? true);
-      this.audioDir.setRadioEnabled(nextRadio);
-      this.showRadioBanner(nextRadio ? 'Synthwave Radio: ON' : 'Synthwave Radio: MUTED');
-    }
+    this.inputRouter.dispatch(input, {
+      onPause: () => this.callbacks.onPauseRequest(),
+      onCameraCycle: () => this.cycleCamera(),
+      onReset: () => this.resetPlayerVehicle(),
+      onMuteToggle: () => this.callbacks.onMuteToggle(),
+      onPhotoMode: () => this.enterPhotoMode(),
+      onFlashLights: () => {
+        this.headlightFlashTimer = 0.28;
+      },
+      onRadioToggle: () => {
+        const nextRadio = !(this.save.settings.radioEnabled ?? true);
+        this.audioDir.setRadioEnabled(nextRadio);
+        this.showRadioBanner(nextRadio ? 'Synthwave Radio: ON' : 'Synthwave Radio: MUTED');
+      },
+    });
 
     if (this.activityCalloutTimer > 0 && (this.activityCalloutTimer -= dt) <= 0) this.activityCallout = null;
     if (this.radioBannerTimer > 0 && (this.radioBannerTimer -= dt) <= 0) this.radioBanner = null;
@@ -668,6 +671,7 @@ export class NightlineEngine {
         input,
         weather: this.save.settings.weather,
         manualTransmission: this.save.settings.manualTransmission,
+        assistPreset: this.save.settings.assistPreset ?? 'street',
         colliderGrid: this.colliderGrid,
         disableMovement: lockCar,
         draftFactor,
@@ -711,6 +715,7 @@ export class NightlineEngine {
       cb: {
         onCallout: (msg) => this.showActivityCallout(msg),
         onBonus: this.callbacks.onWorldActivityBonus,
+        onWorldProgress: this.callbacks.onWorldProgress,
         onNearbyEventInteract: this.callbacks.onNearbyEventInteract,
         onHitStop: (dur) => {
           this.hitStopTimer = dur;
@@ -736,7 +741,7 @@ export class NightlineEngine {
     });
 
     const distInfo = getDistrictAt(this.physics.x, this.physics.z);
-    const inCover = distInfo.id === 'neon-quarter' && this.physics.speedKmh < 120 && Math.abs(this.physics.x % 240) > 16;
+    const inCover = Boolean(isInCoverZone(this.physics.x, this.physics.z));
     const ev = this.eventSys.activeEvent;
     const polRes = this.pursuitDir.step(
       this.physics,
@@ -745,7 +750,17 @@ export class NightlineEngine {
       Boolean(ev && ev.type !== 'interception' && ev.type !== 'extraction'),
       inCover,
       this.city.colliders,
+      this.activitySys.getCollapsedBreakerZones(),
     );
+    if (polRes.roadblockSmashed && polRes.roadblockBonusCash) {
+      this.camSys.addTrauma(0.45);
+      this.hitStopTimer = 0.09;
+      this.particleSys.emitDebrisBurst(this.physics.x, 1.2, this.physics.z, 18, 0xf97316);
+      this.particleSys.emitSparks(this.physics.x, 0.8, this.physics.z, 12, 0xfbbf24);
+      this.audioDir.playCollision(20);
+      this.showActivityCallout(`ROADBLOCK BREACHED! +$${polRes.roadblockBonusCash.toLocaleString()}`);
+      this.callbacks.onWorldActivityBonus?.(polRes.roadblockBonusCash, 'Roadblock Breach');
+    }
     if (polRes.spikeHit) {
       this.camSys.addTrauma(0.45);
       this.input.triggerRumble(0.8, 0.9, 260);
@@ -821,13 +836,21 @@ export class NightlineEngine {
       particles: this.particleSys,
       decals: this.decalSys,
     });
-    this.pursuitDir.syncVisuals(this.physics.x, this.physics.z, this.fxSys);
+    this.pursuitDir.syncVisuals(this.physics.x, this.physics.z, this.fxSys, this.elapsedSec);
     this.eventSys.syncAiVisuals();
     this.city.updatePedestrians(simDt, this.elapsedSec, renderX, renderZ);
     this.city.updateTrafficSignals(this.elapsedSec);
     this.city.updateWorldLife?.(this.elapsedSec, this.save.settings.weather, this.audioDir.getLightningFlash());
     this.particleSys.update(simDt, this.camSys.camera.quaternion, renderX, renderZ, this.save.settings.weather, true);
-    this.camSys.updateDriving(dt, this.elapsedSec, this.physics, this.save.settings.cameraShakeScale);
+    this.camSys.updateDriving(
+      dt,
+      this.elapsedSec,
+      this.physics,
+      this.save.settings.cameraShakeScale,
+      undefined,
+      this.colliderGrid.query(this.physics.x, this.physics.z, 22),
+      this.inputRouter.isLookBackHeld(),
+    );
     this.envSys.update(dt, this.elapsedSec, renderX, renderZ, this.rendererSys.bloomPass);
 
     for (const mg of this.city.eventMarkers.values()) mg.rotation.y += simDt * 0.8;
@@ -877,89 +900,36 @@ export class NightlineEngine {
       this.emitHudSnapshot(nearbyEvent);
     }
 
+    const inCockpit = this.camSys.mode === 'cockpit' && !this.photoState.active;
+    if (this.playerRig.setCockpitView) {
+      this.playerRig.setCockpitView(inCockpit);
+    } else if (this.playerRig.cockpit) {
+      this.playerRig.cockpit.group.visible = inCockpit;
+    }
     this.rendererSys.render();
     this.scheduleNextFrame();
   };
 
   private emitHudSnapshot(nearbyEvent: RaceEventDef | null): void {
-    const dist = getDistrictAt(this.physics.x, this.physics.z);
-    const blips: MinimapBlip[] = [];
-    this.activitySys.appendMinimapBlips(blips, Boolean(this.eventSys.activeEvent), this.pursuitDir.state.heatLevel);
-    this.pursuitDir.appendMinimapBlips(blips);
-    this.eventSys.appendMinimapBlips(blips);
-    const { position, nextDist } = this.eventSys.getRaceStanding(this.physics);
-    const ev = this.eventSys.activeEvent;
-    const pol = this.pursuitDir.state;
-
-    this.callbacks.onHudUpdate({
-      speedKmh: this.physics.speedKmh,
-      rpm: this.physics.rpm,
-      redlineRpm: this.activeSpec.handling.redlineRpm,
-      gear: this.physics.gear,
-      nitrous: this.physics.nitrous,
-      nitrousActive: this.physics.nitrousActive,
-      turboSpool: this.physics.turboSpool,
-      damage: this.physics.damage,
-      tireTemp: this.physics.tireTemp,
-      driftAngleDeg: this.physics.driftAngleDeg,
-      isDrifting: this.physics.isDrifting,
-      driftCurrent: Math.round(this.physics.driftScoreCurrent),
-      driftMultiplier: this.physics.driftMultiplier,
-      driftTotal: this.physics.driftTotalScore,
-      districtName: dist.name,
-      districtAccent: dist.accentColor,
-      playerX: this.physics.x,
-      playerZ: this.physics.z,
-      playerHeading: this.physics.heading,
-      cameraMode: this.camSys.mode,
-      fps: this.currentFps,
-      heatLevel: pol.heatLevel,
-      policeState: pol.overallState,
-      policeUnitsNearby: pol.activeUnits,
-      cooldownProgress: pol.cooldownProgress,
-      bustedProgress: pol.bustedProgress,
-      escapeProbability: pol.escapeProbability,
-      rewardMultiplier: pol.rewardMultiplier,
-      pursuitCallout: pol.lastCallout,
-      pursuitBonusCash: pol.pursuitBonusCash,
-      activeEventName: ev?.name ?? null,
-      activeEventType: ev?.type ?? null,
-      countdown: this.eventSys.eventCountdown,
-      raceTimer: this.eventSys.raceTimer,
-      racePosition: position,
-      raceTotal: this.eventSys.aiRacers.length + 1,
-      lap: this.eventSys.playerLap,
-      totalLaps: ev?.laps ?? 1,
-      checkpointIndex: this.eventSys.playerCheckpoint,
-      totalCheckpoints: ev?.checkpoints.length ?? 0,
-      distanceToNextM: Math.round(nextDist),
-      nearbyEventId: nearbyEvent?.id ?? null,
-      nearbyEventName: nearbyEvent?.name ?? null,
-      dragState: this.eventSys.dragState ? { ...this.eventSys.dragState } : null,
-      extractionState: this.eventSys.extractionState ? { ...this.eventSys.extractionState } : null,
-      blips,
-      checkpointPath: ev?.checkpoints ?? [],
-      speedTrapPeak: Math.round(this.eventSys.racePeakSpeed),
-      speedTrapTarget: ev?.targetSpeedKmh ?? 0,
-      surface: this.physics.surface,
-      drafting: this.physics.drafting,
-      latG: this.physics.latG,
-      longG: this.physics.longG,
-      slipAngleDeg: this.physics.slipAngleDeg,
-      tirePuncture: (this.physics.tirePunctureTimer ?? 0) > 0,
-      shiftLight: this.physics.shiftLight,
-      nearMissCount: this.nearMissCount,
-      activityCallout: this.activityCallout,
-      radioBanner: this.radioBanner,
-      chopperActive: pol.chopperActive,
-      spikeStripWarning: this.pursuitDir.spikeWarning,
-      ghostDeltaMs: this.ghostSys.deltaMs,
-      repairFlash: this.activitySys.repairFlashTimer > 0,
-      outrunTargetName: this.activitySys.outrunTargetName,
-      replayState: this.replaySys.getHudState(),
-      photoMode: this.photoState.active ? { ...this.photoState } : null,
-      hudDensity: this.hudDensity,
-    });
+    this.callbacks.onHudUpdate(
+      buildHudSnapshot({
+        physics: this.physics,
+        activeSpec: this.activeSpec,
+        cameraMode: this.camSys.mode,
+        fps: this.currentFps,
+        nearbyEvent,
+        nearMissCount: this.nearMissCount,
+        activityCallout: this.activityCallout,
+        radioBanner: this.radioBanner,
+        photoState: this.photoState,
+        hudDensity: this.hudDensity,
+        activitySys: this.activitySys,
+        pursuitDir: this.pursuitDir,
+        eventSys: this.eventSys,
+        ghostSys: this.ghostSys,
+        replaySys: this.replaySys,
+      }),
+    );
   }
 
   private onResize = () => {
@@ -1027,6 +997,7 @@ export class NightlineEngine {
     this.rendererSys?.renderer.domElement.removeEventListener('wheel', this.onWheel);
 
     this.input.detach();
+    this.inputRouter.detach();
     this.audioDir.dispose();
     this.eventSys?.dispose();
     this.ghostSys?.clear();

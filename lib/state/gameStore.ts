@@ -14,6 +14,7 @@ import {
 } from '@/lib/game/types';
 import {
   createDefaultSave,
+  createDefaultWorldProgress,
   createInitialOwnedVehicle,
   exportSaveJson,
   importSaveJson,
@@ -54,7 +55,11 @@ interface GameStoreState {
   recordPursuitEscape: (bonusCash: number) => void;
   recordFreeRoamBust: (penaltyCash: number) => void;
   recordDistance: (deltaKm: number, topSpeed: number) => void;
-  recordWorldBonus: (cash: number, label: string) => void;
+  recordWorldBonus: (cash: number, label: string, rep?: number) => void;
+  recordWorldProgress: (
+    kind: 'trap' | 'drift' | 'billboard' | 'ramp' | 'district',
+    id: string,
+  ) => void;
   resetSave: () => void;
   exportSave: () => string;
   importSave: (json: string) => { ok: boolean; error?: string };
@@ -367,16 +372,50 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
 
-  recordWorldBonus: (cash, label) => {
+  recordWorldBonus: (cash, label, rep) => {
     const cleanCash = Math.max(0, Math.round(cash));
-    if (cleanCash <= 0) return;
+    const bonusRep = rep !== undefined ? Math.max(0, Math.round(rep)) : Math.max(5, Math.round(cleanCash / 120));
+    if (cleanCash <= 0 && bonusRep <= 0) return;
     updateAndPersist(set, (s) => ({
       ...s,
       cash: s.cash + cleanCash,
-      reputation: s.reputation + Math.max(5, Math.round(cleanCash / 120)),
+      reputation: s.reputation + bonusRep,
       stats: { ...s.stats, totalCashEarned: s.stats.totalCashEarned + cleanCash },
     }));
-    get().showToast(`${label} · +$${cleanCash.toLocaleString()}`, 'emerald');
+    const repLabel = bonusRep > 0 && rep !== undefined ? ` · +${bonusRep} REP` : '';
+    get().showToast(`${label} · +$${cleanCash.toLocaleString()}${repLabel}`, 'emerald');
+  },
+
+  recordWorldProgress: (kind, id) => {
+    updateAndPersist(set, (s) => {
+      const wp = s.worldProgress ?? createDefaultWorldProgress();
+      if (kind === 'trap') {
+        if (wp.clearedTrapIds.includes(id)) return s;
+        return { ...s, worldProgress: { ...wp, clearedTrapIds: [...wp.clearedTrapIds, id] } };
+      }
+      if (kind === 'drift') {
+        if (wp.clearedDriftZoneIds.includes(id)) return s;
+        return { ...s, worldProgress: { ...wp, clearedDriftZoneIds: [...wp.clearedDriftZoneIds, id] } };
+      }
+      if (kind === 'billboard') {
+        if (wp.smashedBillboardIds.includes(id)) return s;
+        return { ...s, worldProgress: { ...wp, smashedBillboardIds: [...wp.smashedBillboardIds, id] } };
+      }
+      if (kind === 'ramp') {
+        if (wp.jumpedRampIds.includes(id)) return s;
+        return { ...s, worldProgress: { ...wp, jumpedRampIds: [...wp.jumpedRampIds, id] } };
+      }
+      const distId = id as SaveDataV1['worldProgress'] extends infer W
+        ? W extends { discoveredDistrictIds: (infer D)[] }
+          ? D
+          : never
+        : never;
+      if (wp.discoveredDistrictIds.includes(distId)) return s;
+      return {
+        ...s,
+        worldProgress: { ...wp, discoveredDistrictIds: [...wp.discoveredDistrictIds, distId] },
+      };
+    });
   },
 
   resetSave: () => {

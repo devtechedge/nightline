@@ -5,6 +5,7 @@ import { Play, Wrench, Map as MapIcon, Trophy, Settings, User, Sun, Moon } from 
 import { useGameStore } from '@/lib/state/gameStore';
 import { getVehicleSpec } from '@/lib/data/vehicles';
 import { computeVehicleStats } from '@/lib/data/upgrades';
+import { PWAInstallButton } from '@/components/PWAInstallButton';
 
 interface TitleScreenProps {
   onStartDriving: () => void;
@@ -109,6 +110,7 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
 
         {/* Quiet Top-Right Utility Controls (Theme toggle rightmost) */}
         <div className="relative z-10 flex items-center gap-1 sm:gap-2 pointer-events-auto shrink-0 flex-none">
+          <PWAInstallButton compact />
           <button
             type="button"
             aria-label="Open World Map"

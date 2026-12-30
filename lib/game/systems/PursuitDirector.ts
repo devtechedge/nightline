@@ -9,6 +9,7 @@ import {
 import { buildVehicleMesh, disposeObjectTree, type VehicleRig } from '@/lib/game/vehicleMesh';
 import { getVehicleSpec } from '@/lib/data/vehicles';
 import { createDefaultCustomization } from '@/lib/data/upgrades';
+import { getGroundHeight } from '@/lib/data/districts';
 import type { ColliderAABB } from '@/lib/game/physics';
 import type { DamageAndFxSystem } from '@/lib/game/systems/DamageAndFxSystem';
 import type {
@@ -30,6 +31,7 @@ export class PursuitDirector {
   private readonly scene: THREE.Scene;
   private readonly rigs = new Map<string, VehicleRig>();
   private readonly spikeMeshes = new Map<string, THREE.Group>();
+  private readonly roadblockMeshes = new Map<string, { group: THREE.Group; gapBoard: THREE.Mesh; beacons: THREE.MeshBasicMaterial[] }>();
   private readonly chopperGroup: THREE.Group;
   private readonly chopperRotor: THREE.Mesh;
   private readonly chopperConeMat: THREE.MeshBasicMaterial;
@@ -111,13 +113,24 @@ export class PursuitDirector {
     inActiveEvent: boolean,
     inCover: boolean,
     colliders: readonly ColliderAABB[],
+    avoidedPoints?: readonly { x: number; z: number; radius?: number }[],
   ): PoliceStepResult {
-    const res = stepPoliceSystem(this.state, player, dt, difficulty, inActiveEvent, inCover, colliders);
+    const res = stepPoliceSystem(
+      this.state,
+      player,
+      dt,
+      difficulty,
+      inActiveEvent,
+      inCover,
+      colliders,
+      undefined,
+      avoidedPoints,
+    );
     this.spikeWarning = res.spikeWarning;
     return res;
   }
 
-  public syncVisuals(playerX: number, playerZ: number, fx: DamageAndFxSystem): void {
+  public syncVisuals(playerX: number, playerZ: number, fx: DamageAndFxSystem, elapsedSec: number): void {
     const aliveIds = new Set(this.state.units.map((u) => u.id));
     for (const [id, rig] of this.rigs.entries()) {
       if (!aliveIds.has(id)) {
@@ -141,7 +154,7 @@ export class PursuitDirector {
         this.scene.add(rig.root);
         this.rigs.set(u.id, rig);
       }
-      rig.root.position.set(u.x, 0, u.z);
+      rig.root.position.set(u.x, getGroundHeight(u.x, u.z), u.z);
       rig.root.rotation.y = u.heading;
       const disabled = (u.disabledTimer ?? 0) > 0;
       const redOn = !disabled && Math.sin(u.sirenPhase) > 0;
@@ -180,7 +193,7 @@ export class PursuitDirector {
         this.spikeBeaconMats.delete(id);
       }
     }
-    const beaconPulse = Math.sin(performance.now() * 0.014) > 0;
+    const beaconPulse = Math.sin(elapsedSec * 14) > 0;
     for (const st of activeStrips) {
       let g = this.spikeMeshes.get(st.id);
       if (!g) {
@@ -204,13 +217,75 @@ export class PursuitDirector {
         this.scene.add(g);
         this.spikeMeshes.set(st.id, g);
       }
-      g.position.set(st.x, 0, st.z);
+      g.position.set(st.x, getGroundHeight(st.x, st.z), st.z);
       g.rotation.y = st.heading;
       g.visible = st.active;
       const mats = this.spikeBeaconMats.get(st.id);
       if (mats) {
         mats[0].color.setHex(beaconPulse ? 0xfbbf24 : 0xf43f5e);
         mats[1].color.setHex(beaconPulse ? 0xf43f5e : 0xfbbf24);
+      }
+    }
+
+    // Physical Heat 3+ Roadblock meshes (angled cruiser silhouettes + hazard cones + smashable plywood gap)
+    const activeBlocks = this.state.roadblocks ?? [];
+    const rbIds = new Set(activeBlocks.map((b) => b.id));
+    for (const [id, entry] of this.roadblockMeshes.entries()) {
+      if (!rbIds.has(id)) {
+        this.scene.remove(entry.group);
+        disposeObjectTree(entry.group);
+        this.roadblockMeshes.delete(id);
+      }
+    }
+    for (const rb of activeBlocks) {
+      let entry = this.roadblockMeshes.get(rb.id);
+      if (!entry) {
+        const g = new THREE.Group();
+        const cruiserMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.72 });
+        const stripeMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+        const beacons: THREE.MeshBasicMaterial[] = [];
+
+        // Left & right angled cruiser blocks flanking the smashable center gap
+        for (const side of [-1, 1]) {
+          const offsetX = rb.gapOffset + side * (rb.gapWidth * 0.5 + 3.2);
+          const body = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.35, 2.05), cruiserMat);
+          body.position.set(offsetX, 0.75, 0);
+          body.rotation.y = side * 0.22;
+          const roof = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.55, 1.75), cruiserMat);
+          roof.position.set(offsetX, 1.65, 0);
+          roof.rotation.y = side * 0.22;
+          const bMat = new THREE.MeshBasicMaterial({ color: side < 0 ? 0xf43f5e : 0x38bdf8 });
+          const light = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.22, 0.36), bMat);
+          light.position.set(offsetX, 2.02, 0);
+          light.rotation.y = side * 0.22;
+          beacons.push(bMat);
+          g.add(body, roof, light);
+        }
+
+        // Smashable plywood/hazard barricade across the gap
+        const gapBoard = new THREE.Mesh(
+          new THREE.BoxGeometry(rb.gapWidth - 0.5, 1.15, 0.32),
+          new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.65, metalness: 0.15 }),
+        );
+        gapBoard.position.set(rb.gapOffset, 0.62, 0);
+        const coneGeo = new THREE.ConeGeometry(0.28, 0.75, 8);
+        for (let k = -2; k <= 2; k += 2) {
+          const cone = new THREE.Mesh(coneGeo, stripeMat);
+          cone.position.set(rb.gapOffset + k * 1.1, 0.38, 1.25);
+          g.add(cone);
+        }
+        g.add(gapBoard);
+        this.scene.add(g);
+        entry = { group: g, gapBoard, beacons };
+        this.roadblockMeshes.set(rb.id, entry);
+      }
+      entry.group.position.set(rb.x, getGroundHeight(rb.x, rb.z), rb.z);
+      entry.group.rotation.y = rb.heading;
+      entry.group.visible = rb.active;
+      entry.gapBoard.visible = !rb.smashed;
+      if (entry.beacons.length >= 2) {
+        entry.beacons[0].color.setHex(beaconPulse ? 0xf43f5e : 0x3b82f6);
+        entry.beacons[1].color.setHex(beaconPulse ? 0x3b82f6 : 0xf43f5e);
       }
     }
   }
@@ -243,6 +318,11 @@ export class PursuitDirector {
       disposeObjectTree(g);
     }
     this.spikeMeshes.clear();
+    for (const entry of this.roadblockMeshes.values()) {
+      this.scene.remove(entry.group);
+      disposeObjectTree(entry.group);
+    }
+    this.roadblockMeshes.clear();
     this.spikeBeaconMats.clear();
     this.scene.remove(this.chopperGroup);
     disposeObjectTree(this.chopperGroup);
