@@ -20,9 +20,14 @@ export class InputManager {
   };
   private bindings: GameSettings['keyBindings'];
   private bound = false;
+  private gamepadDeadzone = 0.13;
 
   constructor(bindings: GameSettings['keyBindings']) {
     this.bindings = { ...bindings };
+  }
+
+  public setDeadzone(dz: number): void {
+    this.gamepadDeadzone = Math.max(0.02, Math.min(0.35, dz));
   }
 
   public setBindings(bindings: GameSettings['keyBindings']): void {
@@ -125,7 +130,7 @@ export class InputManager {
       const pad = pads?.[0];
       if (pad && pad.connected) {
         const rawX = pad.axes[0] ?? 0;
-        const deadzone = 0.13;
+        const deadzone = this.gamepadDeadzone;
         if (Math.abs(rawX) > deadzone) {
           const scaled = (Math.abs(rawX) - deadzone) / (1 - deadzone);
           // Subtle non-linear response curve for fine highway precision

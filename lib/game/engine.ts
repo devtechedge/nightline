@@ -551,6 +551,7 @@ export class NightlineEngine {
       this.city.updateTrafficSignals(this.elapsedSec);
       this.trafficSys.update(dt, this.physics, false, this.city.getSignalPhase?.(this.elapsedSec));
       this.city.updatePedestrians(dt, this.elapsedSec, carX, carZ);
+      this.city.updateWorldLife?.(this.elapsedSec, this.save.settings.weather, this.audioDir.getLightningFlash());
       this.envSys.update(dt, this.elapsedSec, carX, carZ, this.rendererSys.bloomPass);
       this.rendererSys.render();
       this.scheduleNextFrame();
@@ -824,6 +825,7 @@ export class NightlineEngine {
     this.eventSys.syncAiVisuals();
     this.city.updatePedestrians(simDt, this.elapsedSec, renderX, renderZ);
     this.city.updateTrafficSignals(this.elapsedSec);
+    this.city.updateWorldLife?.(this.elapsedSec, this.save.settings.weather, this.audioDir.getLightningFlash());
     this.particleSys.update(simDt, this.camSys.camera.quaternion, renderX, renderZ, this.save.settings.weather, true);
     this.camSys.updateDriving(dt, this.elapsedSec, this.physics, this.save.settings.cameraShakeScale);
     this.envSys.update(dt, this.elapsedSec, renderX, renderZ, this.rendererSys.bloomPass);
@@ -843,6 +845,8 @@ export class NightlineEngine {
       police: this.pursuitDir.state,
       weather: this.save.settings.weather,
       particles: this.particleSys,
+      turboTier: owned?.upgrades.turbo ?? 0,
+      inCover,
     });
 
     if (

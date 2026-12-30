@@ -124,6 +124,53 @@ function isPointInsideBuilding(x: number, z: number, pad: number, colliders?: re
   return false;
 }
 
+/**
+ * Computes the next road-grid intersection waypoint from (ax, az) toward (bx, bz)
+ * using Manhattan axis routing along `ROAD_GRID_LINES` so units navigate cleanly
+ * around buildings when direct line of sight is occluded.
+ */
+export function pickNextRoadGridWaypoint(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): { x: number; z: number } {
+  let nearAX = ROAD_GRID_LINES[0];
+  let nearAZ = ROAD_GRID_LINES[0];
+  let nearBX = ROAD_GRID_LINES[0];
+  let nearBZ = ROAD_GRID_LINES[0];
+
+  for (let i = 0; i < ROAD_GRID_LINES.length; i++) {
+    const line = ROAD_GRID_LINES[i];
+    if (Math.abs(ax - line) < Math.abs(ax - nearAX)) nearAX = line;
+    if (Math.abs(az - line) < Math.abs(az - nearAZ)) nearAZ = line;
+    if (Math.abs(bx - line) < Math.abs(bx - nearBX)) nearBX = line;
+    if (Math.abs(bz - line) < Math.abs(bz - nearBZ)) nearBZ = line;
+  }
+
+  const distToLineX = Math.abs(ax - nearAX);
+  const distToLineZ = Math.abs(az - nearAZ);
+  const dxGrid = nearBX - nearAX;
+  const dzGrid = nearBZ - nearAZ;
+
+  // First snap onto the closest road line before advancing along the grid axis
+  if (Math.min(distToLineX, distToLineZ) > 10) {
+    return distToLineX <= distToLineZ ? { x: nearAX, z: az } : { x: ax, z: nearAZ };
+  }
+
+  // Advance one intersection step along the dominant remaining axis
+  const stepX = dxGrid === 0 ? nearAX : nearAX + Math.sign(dxGrid) * Math.min(Math.abs(dxGrid), 240);
+  const stepZ = dzGrid === 0 ? nearAZ : nearAZ + Math.sign(dzGrid) * Math.min(Math.abs(dzGrid), 240);
+
+  if (Math.abs(dxGrid) >= Math.abs(dzGrid) && dxGrid !== 0) {
+    return { x: stepX, z: nearAZ };
+  }
+  if (dzGrid !== 0) {
+    return { x: nearAX, z: stepZ };
+  }
+  return { x: bx, z: bz };
+}
+
 export function createInitialPoliceSystem(): PoliceSystemState {
   return {
     heatLevel: 0,
@@ -389,7 +436,15 @@ export function stepPoliceSystem(
       anyCloseVisual = true;
       unit.losTimer = 0;
       if (dist < 18) anyVeryClose = true;
-      if (police.heatLevel >= 3 && i > 0) {
+      if (police.heatLevel >= 3 && i === 1) {
+        // Lead pincer interceptor shoots ahead of player vector to box the avenue
+        const pFwdX = -Math.sin(player.heading);
+        const pFwdZ = -Math.cos(player.heading);
+        const interceptLead = Math.min(44, Math.max(20, dist * 0.52));
+        targetX = player.x + pFwdX * interceptLead;
+        targetZ = player.z + pFwdZ * interceptLead;
+        unit.state = 'intercept';
+      } else if (police.heatLevel >= 3 && i > 0) {
         const pRightX = Math.cos(player.heading);
         const pRightZ = -Math.sin(player.heading);
         targetX += pRightX * flankSide * (dist < 32 ? 3.5 : 8);
@@ -401,18 +456,10 @@ export function stepPoliceSystem(
     } else {
       unit.losTimer += dt;
       unit.state = unit.losTimer < 4 ? 'investigation' : 'search';
-      // Route via nearest road-grid corridor when sightline is blocked
-      let nearLineX = ROAD_GRID_LINES[0];
-      let nearLineZ = ROAD_GRID_LINES[0];
-      for (const line of ROAD_GRID_LINES) {
-        if (Math.abs(unit.x - line) < Math.abs(unit.x - nearLineX)) nearLineX = line;
-        if (Math.abs(unit.z - line) < Math.abs(unit.z - nearLineZ)) nearLineZ = line;
-      }
-      if (Math.abs(unit.x - nearLineX) < Math.abs(unit.z - nearLineZ)) {
-        targetX = nearLineX;
-      } else {
-        targetZ = nearLineZ;
-      }
+      // Route via road-grid intersections when sightline is occluded by buildings
+      const wp = pickNextRoadGridWaypoint(unit.x, unit.z, player.x, player.z);
+      targetX = wp.x;
+      targetZ = wp.z;
     }
 
     // Boid-style unit-to-unit lateral separation so cruisers never stack
@@ -520,11 +567,14 @@ export function stepPoliceSystem(
   if (police.heatLevel >= 4 && (police.overallState === 'pursuit' || police.overallState === 'intercept')) {
     police.chopperActive = true;
     const prevAngle = Math.atan2((police.chopperZ ?? player.z) - player.z, (police.chopperX ?? player.x) - player.x);
-    const orbitAngle = prevAngle + dt * 0.52;
-    const targetCx = player.x + Math.cos(orbitAngle) * 28;
-    const targetCz = player.z + Math.sin(orbitAngle) * 28;
-    police.chopperX = (police.chopperX ?? targetCx) + (targetCx - (police.chopperX ?? targetCx)) * Math.min(1, dt * 2.5);
-    police.chopperZ = (police.chopperZ ?? targetCz) + (targetCz - (police.chopperZ ?? targetCz)) * Math.min(1, dt * 2.5);
+    const orbitRate = inCover ? 0.3 : 0.52;
+    const orbitRadius = inCover ? 48 : 28;
+    const orbitAngle = prevAngle + dt * orbitRate;
+    const targetCx = player.x + Math.cos(orbitAngle) * orbitRadius;
+    const targetCz = player.z + Math.sin(orbitAngle) * orbitRadius;
+    const followGain = inCover ? 0.9 : 2.5;
+    police.chopperX = (police.chopperX ?? targetCx) + (targetCx - (police.chopperX ?? targetCx)) * Math.min(1, dt * followGain);
+    police.chopperZ = (police.chopperZ ?? targetCz) + (targetCz - (police.chopperZ ?? targetCz)) * Math.min(1, dt * followGain);
     police.chopperHeading = orbitAngle + Math.PI / 2;
   } else {
     police.chopperActive = false;

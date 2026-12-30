@@ -37,6 +37,7 @@ export interface SkyDomeHandle {
     uDayMix: { value: number };
     uNightFactor: { value: number };
     uWetness: { value: number };
+    uLightning: { value: number };
   };
   dispose: () => void;
 }
@@ -53,6 +54,7 @@ export function buildSkyDome(): SkyDomeHandle {
     uDayMix: { value: 1.0 },
     uNightFactor: { value: 0.0 },
     uWetness: { value: 0.0 },
+    uLightning: { value: 0.0 },
   };
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -76,6 +78,7 @@ export function buildSkyDome(): SkyDomeHandle {
       uniform float uDayMix;
       uniform float uNightFactor;
       uniform float uWetness;
+      uniform float uLightning;
       varying vec3 vWorldDir;
 
       float hash(vec2 p) {
@@ -131,6 +134,7 @@ export function buildSkyDome(): SkyDomeHandle {
             col += vec3(0.75, 0.85, 1.0) * smoothstep(0.14, 0.42, h) * 0.65 * uNightFactor;
           }
         }
+        col += vec3(0.75, 0.85, 1.0) * uLightning * (0.4 + 0.6 * h);
         gl_FragColor = vec4(col, 1.0);
       }
     `,

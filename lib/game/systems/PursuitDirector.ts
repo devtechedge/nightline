@@ -32,6 +32,10 @@ export class PursuitDirector {
   private readonly spikeMeshes = new Map<string, THREE.Group>();
   private readonly chopperGroup: THREE.Group;
   private readonly chopperRotor: THREE.Mesh;
+  private readonly chopperConeMat: THREE.MeshBasicMaterial;
+  private readonly chopperPoolMat: THREE.MeshBasicMaterial;
+  private readonly chopperPool: THREE.Mesh;
+  private readonly spikeBeaconMats = new Map<string, THREE.MeshBasicMaterial[]>();
   private weather: WeatherMode;
 
   constructor(scene: THREE.Scene, weather: WeatherMode) {
@@ -53,20 +57,33 @@ export class PursuitDirector {
       new THREE.MeshBasicMaterial({ color: 0x94a3b8 }),
     );
     this.chopperRotor.position.set(0, 1.15, 0);
+    this.chopperConeMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.18,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
     const spotlightCone = new THREE.Mesh(
       new THREE.ConeGeometry(12, 44, 16, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: 0xe0f2fe,
-        transparent: true,
-        opacity: 0.18,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
+      this.chopperConeMat,
     );
     spotlightCone.position.set(0, -22, -2);
     this.chopperGroup.add(hull, tail, this.chopperRotor, spotlightCone);
     this.chopperGroup.visible = false;
     this.scene.add(this.chopperGroup);
+
+    this.chopperPoolMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+    });
+    this.chopperPool = new THREE.Mesh(new THREE.CircleGeometry(10.5, 24), this.chopperPoolMat);
+    this.chopperPool.rotation.x = -Math.PI / 2;
+    this.chopperPool.position.y = 0.08;
+    this.chopperPool.visible = false;
+    this.scene.add(this.chopperPool);
   }
 
   public resetWithHeat(heatDelta: number): void {
@@ -133,12 +150,24 @@ export class PursuitDirector {
     }
 
     if (this.state.chopperActive) {
+      const cx = this.state.chopperX ?? playerX;
+      const cz = this.state.chopperZ ?? playerZ;
+      const ch = this.state.chopperHeading ?? 0;
+      const searching =
+        this.state.overallState === 'search' ||
+        this.state.overallState === 'lost' ||
+        this.state.overallState === 'cooldown';
       this.chopperGroup.visible = true;
-      this.chopperGroup.position.set(this.state.chopperX ?? playerX, 38, this.state.chopperZ ?? playerZ);
-      this.chopperGroup.rotation.y = this.state.chopperHeading ?? 0;
+      this.chopperGroup.position.set(cx, 38, cz);
+      this.chopperGroup.rotation.y = ch;
       this.chopperRotor.rotation.y += 0.45;
+      this.chopperConeMat.opacity = searching ? 0.08 : 0.18;
+      this.chopperPool.visible = true;
+      this.chopperPool.position.set(cx - Math.sin(ch) * 2, 0.08, cz - Math.cos(ch) * 2);
+      this.chopperPoolMat.opacity = searching ? 0.09 : 0.24;
     } else {
       this.chopperGroup.visible = false;
+      this.chopperPool.visible = false;
     }
 
     const activeStrips = this.state.spikeStrips ?? [];
@@ -148,8 +177,10 @@ export class PursuitDirector {
         this.scene.remove(mesh);
         disposeObjectTree(mesh);
         this.spikeMeshes.delete(id);
+        this.spikeBeaconMats.delete(id);
       }
     }
+    const beaconPulse = Math.sin(performance.now() * 0.014) > 0;
     for (const st of activeStrips) {
       let g = this.spikeMeshes.get(st.id);
       if (!g) {
@@ -160,12 +191,27 @@ export class PursuitDirector {
         );
         bar.position.y = 0.14;
         g.add(bar);
+
+        const beaconMats: THREE.MeshBasicMaterial[] = [];
+        for (const side of [-1, 1]) {
+          const mat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+          const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), mat);
+          beacon.position.set(side * (st.width * 0.5 + 0.45), 0.48, 0);
+          g.add(beacon);
+          beaconMats.push(mat);
+        }
+        this.spikeBeaconMats.set(st.id, beaconMats);
         this.scene.add(g);
         this.spikeMeshes.set(st.id, g);
       }
       g.position.set(st.x, 0, st.z);
       g.rotation.y = st.heading;
       g.visible = st.active;
+      const mats = this.spikeBeaconMats.get(st.id);
+      if (mats) {
+        mats[0].color.setHex(beaconPulse ? 0xfbbf24 : 0xf43f5e);
+        mats[1].color.setHex(beaconPulse ? 0xf43f5e : 0xfbbf24);
+      }
     }
   }
 
@@ -197,7 +243,10 @@ export class PursuitDirector {
       disposeObjectTree(g);
     }
     this.spikeMeshes.clear();
+    this.spikeBeaconMats.clear();
     this.scene.remove(this.chopperGroup);
     disposeObjectTree(this.chopperGroup);
+    this.scene.remove(this.chopperPool);
+    disposeObjectTree(this.chopperPool);
   }
 }

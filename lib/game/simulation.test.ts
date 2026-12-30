@@ -18,6 +18,7 @@ import {
   createInitialPoliceSystem,
   hasLineOfSight,
   isPointInsideSpikeStripOBB,
+  pickNextRoadGridWaypoint,
   segmentIntersectsAABB,
   stepPoliceSystem,
   triggerPursuitBreaker,
@@ -660,4 +661,186 @@ test('repeated disposeObjectTree cycles cleanly dispose every rig allocation', (
   assert.equal(totalGeo, 5);
   assert.equal(totalMat, 5);
 });
+
+test('brakeHeat rises during hard high-speed braking and cools off brakes', () => {
+  const spec = getVehicleSpec('kuro-s14');
+  const stats = computeVehicleStats(spec, DEFAULT_UPGRADES);
+  const state = createInitialPhysicsState(0, 0, 0, spec);
+
+  // Accelerate hard to speed
+  for (let i = 0; i < 150; i++) {
+    stepVehiclePhysics(state, {
+      dt: 1 / 60,
+      spec,
+      stats,
+      input: neutralInput({ throttle: 1 }),
+      weather: 'day',
+      manualTransmission: false,
+    });
+  }
+  assert.equal(state.brakeHeat ?? 0, 0);
+
+  // Slam brakes from high speed and capture peak rotor glow
+  let peakHeat = 0;
+  for (let i = 0; i < 90; i++) {
+    stepVehiclePhysics(state, {
+      dt: 1 / 60,
+      spec,
+      stats,
+      input: neutralInput({ brake: 1 }),
+      weather: 'day',
+      manualTransmission: false,
+    });
+    peakHeat = Math.max(peakHeat, state.brakeHeat ?? 0);
+  }
+  assert.ok(peakHeat > 0.35, `expected brake rotors to glow hot under hard braking, got peak=${peakHeat}`);
+
+  // Coast off brakes -> rotors cool down
+  for (let i = 0; i < 180; i++) {
+    stepVehiclePhysics(state, {
+      dt: 1 / 60,
+      spec,
+      stats,
+      input: neutralInput(),
+      weather: 'day',
+      manualTransmission: false,
+    });
+  }
+  assert.ok((state.brakeHeat ?? 0) < peakHeat * 0.5, `expected brake rotors to cool off brakes, got ${state.brakeHeat}`);
+});
+
+test('manji drift chaining awards transition bonus and escalates drift multiplier', () => {
+  const spec = getVehicleSpec('arashi-rx');
+  const stats = computeVehicleStats(spec, DEFAULT_UPGRADES);
+  const state = createInitialPhysicsState(0, 0, 0, spec);
+
+  // Build speed
+  for (let i = 0; i < 150; i++) {
+    stepVehiclePhysics(state, {
+      dt: 1 / 60,
+      spec,
+      stats,
+      input: neutralInput({ throttle: 1 }),
+      weather: 'light-rain',
+      manualTransmission: false,
+    });
+  }
+
+  // Drift hard right
+  for (let i = 0; i < 55; i++) {
+    stepVehiclePhysics(state, {
+      dt: 1 / 60,
+      spec,
+      stats,
+      input: neutralInput({ throttle: 1, steer: 1, handbrake: i < 20 }),
+      weather: 'light-rain',
+      manualTransmission: false,
+    });
+  }
+  // Quickly transition left -> right to chain manji drift
+  for (let i = 0; i < 75; i++) {
+    stepVehiclePhysics(state, {
+      dt: 1 / 60,
+      spec,
+      stats,
+      input: neutralInput({ throttle: 1, steer: -1, handbrake: i < 20 }),
+      weather: 'light-rain',
+      manualTransmission: false,
+    });
+  }
+  assert.ok(
+    (state.driftTransitions ?? 0) >= 1 || state.driftScoreCurrent > 200,
+    `expected manji transition or high chain score, got transitions=${state.driftTransitions}, score=${state.driftScoreCurrent}`,
+  );
+  bankPendingDriftScore(state);
+  assert.equal(state.lastDriftDir, 0);
+  assert.equal(state.driftTransitions, 0);
+});
+
+test('higher handlingScore stiffens suspension and reduces roll under cornering', () => {
+  const spec = getVehicleSpec('kuro-s14');
+  const softStats = { ...computeVehicleStats(spec, DEFAULT_UPGRADES), handlingScore: 20 };
+  const stiffStats = { ...computeVehicleStats(spec, DEFAULT_UPGRADES), handlingScore: 95 };
+  const soft = createInitialPhysicsState(0, 0, 0, spec);
+  const stiff = createInitialPhysicsState(0, 0, 0, spec);
+
+  for (let i = 0; i < 120; i++) {
+    const inp = neutralInput({ throttle: 1, steer: i > 60 ? 1 : 0 });
+    stepVehiclePhysics(soft, {
+      dt: 1 / 60,
+      spec,
+      stats: softStats,
+      input: inp,
+      weather: 'day',
+      manualTransmission: false,
+    });
+    stepVehiclePhysics(stiff, {
+      dt: 1 / 60,
+      spec,
+      stats: stiffStats,
+      input: inp,
+      weather: 'day',
+      manualTransmission: false,
+    });
+  }
+  assert.ok(
+    Math.abs(stiff.suspensionRoll) <= Math.abs(soft.suspensionRoll) + 0.002,
+    `expected stiffer suspension roll (${stiff.suspensionRoll}) <= soft roll (${soft.suspensionRoll})`,
+  );
+});
+
+test('pickNextRoadGridWaypoint routes along grid avenues and Heat 3+ assigns pincer intercept', () => {
+  // Off-grid unit at (60, 40) heading toward (480, 240) first snaps onto nearest z=0 road line
+  const snap = pickNextRoadGridWaypoint(60, 40, 480, 240);
+  assert.equal(snap.x, 60);
+  assert.equal(snap.z, 0);
+  // Already on intersection (0, 0) heading toward (480, 0) advances one grid block (+240)
+  const step = pickNextRoadGridWaypoint(0, 0, 480, 0);
+  assert.equal(step.x, 240);
+  assert.equal(step.z, 0);
+
+  // Heat 3+ spawns >= 3 units and sets unit[1] to intercept when player is in clear sight
+  const police = createInitialPoliceSystem();
+  addHeat(police, 350); // Heat 4 (spawns 4 units + chopper)
+  const player = createInitialPhysicsState(0, 0, 0);
+  player.speedKmh = 140;
+  player.vz = -38;
+  stepPoliceSystem(police, player, 1 / 60, 'street', false, false);
+  assert.ok(police.units.length >= 3);
+  police.units[1].x = 12;
+  police.units[1].z = -40;
+  stepPoliceSystem(police, player, 1 / 60, 'street', false, false);
+  stepPoliceSystem(police, player, 1 / 60, 'street', false, false);
+  assert.equal(police.units[1].state, 'intercept');
+  assert.equal(police.chopperActive, true);
+});
+
+test('AI racer commits to overtake side and drafts behind a lead car', () => {
+  const cps = [
+    { x: 0, z: -200 },
+    { x: 0, z: -400 },
+  ];
+  const rSolo = createAiRacer('solo', 'Solo', 'kuro-s14', '#fff', '#000', 'speed', 0, 0, 0, 240, 0.9, 0);
+  const rDraft = createAiRacer('draft', 'Draft', 'kuro-s14', '#fff', '#000', 'speed', 0, 0, 0, 240, 0.9, 0);
+  const rAvoid = createAiRacer('avoid', 'Avoid', 'kuro-s14', '#fff', '#000', 'speed', 0, 0, 0, 240, 0.9, 0);
+
+  for (let i = 0; i < 120; i++) {
+    stepAiRacer(rSolo, cps, 1, false, 1 / 60, i / 60, 0, 'street', undefined, { x: 0, z: 0 }, false);
+    stepAiRacer(rDraft, cps, 1, false, 1 / 60, i / 60, 0, 'street', undefined, { x: 0, z: 0 }, false, {
+      playerPos: { x: rDraft.x, z: rDraft.z - 16 },
+    });
+  }
+  assert.ok(
+    rDraft.speedKmh > rSolo.speedKmh,
+    `expected drafting AI (${rDraft.speedKmh.toFixed(1)}) to outpace solo AI (${rSolo.speedKmh.toFixed(1)})`,
+  );
+
+  // Trigger committed overtake side around an obstacle directly ahead
+  stepAiRacer(rAvoid, cps, 1, false, 1 / 60, 0, 0, 'street', undefined, { x: 0, z: 0 }, false, {
+    hazards: [{ x: 0.4, z: -8 }],
+  });
+  assert.ok(rAvoid.overtakeSide === 1 || rAvoid.overtakeSide === -1);
+  assert.ok((rAvoid.overtakeTimer ?? 0) > 0.9);
+});
+
 

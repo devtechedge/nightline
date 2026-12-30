@@ -71,6 +71,9 @@ export function createInitialPhysicsState(
     lastImpactIntensity: 0,
     shiftLight: false,
     reversing: false,
+    brakeHeat: 0,
+    lastDriftDir: 0,
+    driftTransitions: 0,
   };
 }
 
@@ -344,9 +347,14 @@ export function stepVehiclePhysics(
     (Math.abs(input.steer) > 0.55 && absFwd > 16 && (weather === 'heavy-rain' || surf.type === 'puddle'));
 
   const yawScale = spec.geometry.isBike ? 2.82 : 2.28;
+  // Trail-braking / lift-off weight transfer shifts load forward and enhances turn-in rotation
+  const liftOffRotate =
+    absFwd > 18 && input.throttle < 0.08 && Math.abs(input.steer) > 0.25 ? 1.14 : 1.0;
+  const trailBrakeRotate =
+    state.braking && Math.abs(input.steer) > 0.2 && absFwd > 14 ? 1.16 : 1.0;
   const driftYawBonus = input.handbrake ? 1.55 : isSlipping ? 1.22 + h.oversteerBias * 0.45 : 1.0;
   const targetAngVel =
-    input.steer * yawScale * steerSpeedFactor * driftYawBonus * speedRatioForTurn * directionSign;
+    input.steer * yawScale * steerSpeedFactor * driftYawBonus * liftOffRotate * trailBrakeRotate * speedRatioForTurn * directionSign;
 
   // Decay collision spin torque naturally
   state.spinTorque = (state.spinTorque ?? 0) * Math.exp(-5.5 * dt);
@@ -520,11 +528,25 @@ export function stepVehiclePhysics(
   state.isDrifting = currentlyDrifting;
 
   if (currentlyDrifting) {
+    const driftDir: -1 | 1 = nextLat >= 0 ? 1 : -1;
+    if (
+      state.lastDriftDir &&
+      state.lastDriftDir !== driftDir &&
+      state.speedKmh > 42 &&
+      state.driftScoreCurrent >= 180
+    ) {
+      // Manji left-to-right drift transition bonus + nitrous kick!
+      state.driftTransitions = (state.driftTransitions ?? 0) + 1;
+      state.driftScoreCurrent += 250;
+      state.nitrous = Math.min(1, state.nitrous + 0.045);
+    }
+    state.lastDriftDir = driftDir;
     const ptsPerSec = state.speedKmh * 11.5 * (state.driftAngleDeg / 26);
     state.driftScoreCurrent += ptsPerSec * dt;
     state.driftDistanceM += distStep;
     state.driftChainTimer = 2.8;
-    state.driftMultiplier = Math.min(6, 1 + Math.floor(state.driftScoreCurrent / 2100));
+    const transBonus = Math.min(2, Math.floor((state.driftTransitions ?? 0) / 2));
+    state.driftMultiplier = Math.min(8, 1 + Math.floor(state.driftScoreCurrent / 2100) + transBonus);
     state.tireTemp = Math.min(1, state.tireTemp + dt * 0.14 * surf.tempRate);
   } else {
     state.tireTemp += (0.58 * surf.tempRate - state.tireTemp) * Math.min(1, dt * 0.35);
@@ -536,13 +558,27 @@ export function stepVehiclePhysics(
         }
         state.driftScoreCurrent = 0;
         state.driftMultiplier = 1;
+        state.lastDriftDir = 0;
+        state.driftTransitions = 0;
       }
     }
   }
 
-  // Body roll, pitch, motorcycle counter-lean & launch/NOS wheelie
-  const targetRoll = Math.max(-0.145, Math.min(0.145, -nextLat * 0.0115 - input.steer * (state.speedKmh / 240) * 0.065));
-  const targetPitch = Math.max(-0.085, Math.min(0.085, accelFwd * 0.0026));
+  // Brake rotor glow heat builds under high-speed braking and cools naturally
+  const brakeHeatTarget = state.braking ? Math.min(1, absFwd / 42) : 0;
+  const brakeHeatRate = state.braking ? 3.2 : 0.85;
+  state.brakeHeat = Math.max(
+    0,
+    Math.min(1, (state.brakeHeat ?? 0) + (brakeHeatTarget - (state.brakeHeat ?? 0)) * Math.min(1, dt * brakeHeatRate)),
+  );
+
+  // Body roll, pitch scaled by upgraded suspension/handling stiffness, motorcycle counter-lean & wheelie
+  const stiffnessFactor = Math.max(0.62, 1.12 - stats.handlingScore * 0.0048);
+  const targetRoll = Math.max(
+    -0.145,
+    Math.min(0.145, (-nextLat * 0.0115 - input.steer * (state.speedKmh / 240) * 0.065) * stiffnessFactor),
+  );
+  const targetPitch = Math.max(-0.085, Math.min(0.085, accelFwd * 0.0026 * stiffnessFactor));
   state.suspensionRoll += (targetRoll - state.suspensionRoll) * Math.min(1, dt * 9);
   state.suspensionPitch += (targetPitch - state.suspensionPitch) * Math.min(1, dt * 8);
 
@@ -577,6 +613,8 @@ export function bankPendingDriftScore(state: VehiclePhysicsState): number {
     state.driftScoreCurrent = 0;
     state.driftMultiplier = 1;
     state.driftChainTimer = 0;
+    state.lastDriftDir = 0;
+    state.driftTransitions = 0;
   }
   return state.driftTotalScore;
 }

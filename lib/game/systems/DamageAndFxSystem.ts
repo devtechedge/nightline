@@ -61,6 +61,12 @@ export class DamageAndFxSystem {
     for (const w of rig.wheels) w.rotation.x = -physics.wheelSpin;
     for (const fp of rig.frontWheelPivots) fp.rotation.y = physics.steerAngle;
     for (const mat of rig.brakeLightMats) mat.emissiveIntensity = physics.braking ? 5.6 : 1.8;
+    if (rig.brakeRotorMats) {
+      const heat = Math.max(0, Math.min(1, physics.brakeHeat ?? 0));
+      for (const rm of rig.brakeRotorMats) {
+        rm.emissiveIntensity = heat > 0.18 ? (heat - 0.18) * 3.8 : 0;
+      }
+    }
 
     if (headlightFlashActive) {
       for (const hm of rig.headlightMats) hm.emissiveIntensity = 5.5;

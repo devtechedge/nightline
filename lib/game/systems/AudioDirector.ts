@@ -18,6 +18,11 @@ export class AudioDirector {
   private lastThrottle = 0;
   private backfireCooldown = 0;
   private thunderTimer = 14;
+  private lightningFlash = 0;
+
+  public getLightningFlash(): number {
+    return this.lightningFlash;
+  }
 
   public unlock(): void {
     this.engine.unlock();
@@ -73,8 +78,10 @@ export class AudioDirector {
     police: PoliceSystemState;
     weather: WeatherMode;
     particles: ParticleSystem;
+    turboTier?: number;
+    inCover?: boolean;
   }): void {
-    const { dt, simDt, elapsedSec, throttle, horn, spec, physics, police, weather, particles } = opts;
+    const { dt, simDt, elapsedSec, throttle, horn, spec, physics, police, weather, particles, turboTier, inCover } = opts;
     if (this.backfireCooldown > 0) this.backfireCooldown -= dt;
 
     // Sharp throttle lift-off at high RPM triggers exhaust crackle + flame burst
@@ -92,11 +99,15 @@ export class AudioDirector {
     }
     this.lastThrottle = throttle;
 
-    // Distant rolling thunder in heavy rain
+    // Distant rolling thunder + synced sky lightning flash in heavy rain
+    if (this.lightningFlash > 0) {
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.8);
+    }
     if (weather === 'heavy-rain') {
       this.thunderTimer -= simDt;
       if (this.thunderTimer <= 0) {
         this.engine.playThunder();
+        this.lightningFlash = 1.0;
         this.thunderTimer = 14 + Math.random() * 12;
       }
     } else {
@@ -133,6 +144,8 @@ export class AudioDirector {
       nearestPoliceOffset: nearestPolOffset,
       chopperActive: police.chopperActive,
       hornActive: horn,
+      turboTier,
+      inCover,
     });
   }
 

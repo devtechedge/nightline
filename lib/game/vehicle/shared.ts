@@ -20,6 +20,7 @@ export interface VehicleRig {
   frontWheelPivots: THREE.Object3D[];
   brakeLightMats: THREE.MeshStandardMaterial[];
   headlightMats: THREE.MeshStandardMaterial[];
+  brakeRotorMats?: THREE.MeshStandardMaterial[];
   underglowLight: THREE.Mesh | null;
   headlightPool: THREE.Mesh | null;
   flameMeshes: THREE.Mesh[];
@@ -195,7 +196,7 @@ export function buildDetailedWheel(
   accentHex: string,
   isFront: boolean,
   logoTex?: THREE.CanvasTexture,
-): { pivot: THREE.Group; spin: THREE.Group } {
+): { pivot: THREE.Group; spin: THREE.Group; rotorMat: THREE.MeshStandardMaterial } {
   const pivot = new THREE.Group();
   const spin = new THREE.Group();
   pivot.add(spin);
@@ -313,10 +314,17 @@ export function buildDetailedWheel(
     spin.add(lugRing);
   }
 
-  // 4. Cross-drilled metallic brake rotor
+  // 4. Cross-drilled metallic brake rotor (heats cherry-red under hard braking)
+  const rotorMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    emissive: 0xff3300,
+    emissiveIntensity: 0,
+    roughness: 0.3,
+    metalness: 0.92,
+  });
   const rotor = new THREE.Mesh(
     new THREE.CylinderGeometry(rimR * 0.72, rimR * 0.72, 0.036, 20),
-    new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.3, metalness: 0.92 }),
+    rotorMat,
   );
   rotor.rotation.z = Math.PI / 2;
   rotor.position.x = outerSide * -0.02;
@@ -335,22 +343,40 @@ export function buildDetailedWheel(
   caliper.position.set(0.06, rimR * 0.12, rimR * 0.42);
   pivot.add(caliper);
 
-  return { pivot, spin };
+  return { pivot, spin, rotorMat };
 }
 
 /**
- * Lightweight far-distance silhouette proxy (LOD2) toggled via VehicleRig.setLod(2)
- * to keep frame times smooth when many civilian cars are far from the camera.
+ * Lightweight far-distance silhouette proxy (LOD2) with emissive head/taillights
+ * toggled via VehicleRig.setLod(2) to keep draw calls low across long vistas.
  */
-export function buildLodSilhouette(width: number, height: number, length: number, colorHex: string): THREE.Mesh {
-  const geo = new THREE.BoxGeometry(width * 0.96, height * 0.78, length * 0.96);
-  const mat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(colorHex),
-    roughness: 0.35,
-    metalness: 0.55,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.y = height * 0.46;
-  mesh.visible = false;
-  return mesh;
+export function buildLodSilhouette(width: number, height: number, length: number, colorHex: string): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(width * 0.96, height * 0.72, length * 0.96),
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color(colorHex),
+      roughness: 0.35,
+      metalness: 0.55,
+    }),
+  );
+  body.position.y = height * 0.44;
+  g.add(body);
+
+  const headStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(width * 0.82, 0.16, 0.08),
+    new THREE.MeshBasicMaterial({ color: 0xe0f2fe }),
+  );
+  headStrip.position.set(0, height * 0.42, -length * 0.49);
+  g.add(headStrip);
+
+  const tailStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(width * 0.82, 0.16, 0.08),
+    new THREE.MeshBasicMaterial({ color: 0xf43f5e }),
+  );
+  tailStrip.position.set(0, height * 0.46, length * 0.49);
+  g.add(tailStrip);
+
+  g.visible = false;
+  return g;
 }

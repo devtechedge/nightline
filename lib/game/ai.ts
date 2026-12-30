@@ -25,6 +25,8 @@ export interface AiRacerState {
   wheelSpin: number;
   wobblePhase: number;
   driftVisualYaw?: number; // extra rear slip angle yaw for drift personality visuals
+  overtakeSide?: -1 | 1;
+  overtakeTimer?: number;
 }
 
 export interface AiAwarenessContext {
@@ -81,6 +83,8 @@ export function createAiRacer(
     wheelSpin: 0,
     wobblePhase: seedPhase ?? deterministicSeedPhase(id, laneOffset),
     driftVisualYaw: 0,
+    overtakeSide: undefined,
+    overtakeTimer: 0,
   };
 }
 
@@ -222,19 +226,47 @@ export function stepAiRacer(
     }
   }
 
+  if ((racer.overtakeTimer ?? 0) > 0) {
+    racer.overtakeTimer = Math.max(0, (racer.overtakeTimer ?? 0) - dt);
+    if (racer.overtakeTimer === 0) racer.overtakeSide = undefined;
+  }
+
+  let draftingBoost = false;
+  const checkDraft = (tx: number, tz: number) => {
+    const dx = tx - racer.x;
+    const dz = tz - racer.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 5 || d > 26) return;
+    const fwdX = -Math.sin(racer.heading);
+    const fwdZ = -Math.cos(racer.heading);
+    const ahead = (dx * fwdX + dz * fwdZ) / d;
+    if (ahead > 0.92 && racer.speedKmh > 75) draftingBoost = true;
+  };
+
   // Player awareness: avoid blindly rear-ending the player while racing aggressively
   if (awareness?.playerPos) {
+    checkDraft(awareness.playerPos.x, awareness.playerPos.z);
     const px = racer.x - awareness.playerPos.x;
     const pz = racer.z - awareness.playerPos.z;
     const pDist = Math.hypot(px, pz);
     const aheadDot = (-px * segDirX - pz * segDirZ) / Math.max(0.1, pDist);
     if (pDist > 0.01 && pDist < 12 && aheadDot > 0.25) {
-      const side = px * perpX + pz * perpZ >= 0 ? 1 : -1;
-      desiredLane += side * (12 - pDist) * 0.48;
+      if (!racer.overtakeSide) {
+        racer.overtakeSide = px * perpX + pz * perpZ >= 0 ? 1 : -1;
+        racer.overtakeTimer = 1.1;
+      }
+      desiredLane += racer.overtakeSide * (12 - pDist) * 0.48;
     }
   }
 
-  // Police / ambient traffic hazard weaving
+  // Peer slipstream drafting
+  if (peers) {
+    for (const p of peers) {
+      if (p.id !== racer.id && !p.finished) checkDraft(p.x, p.z);
+    }
+  }
+
+  // Police / ambient traffic hazard weaving with committed overtake side
   if (awareness?.hazards) {
     for (let i = 0; i < awareness.hazards.length; i++) {
       const h = awareness.hazards[i];
@@ -243,8 +275,11 @@ export function stepAiRacer(
       const hDist = Math.hypot(hx, hz);
       const aheadDot = (-hx * segDirX - hz * segDirZ) / Math.max(0.1, hDist);
       if (hDist > 0.01 && hDist < 16 && aheadDot > 0.3) {
-        const side = hx * perpX + hz * perpZ >= 0 ? 1 : -1;
-        desiredLane += side * (16 - hDist) * 0.42;
+        if (!racer.overtakeSide) {
+          racer.overtakeSide = hx * perpX + hz * perpZ >= 0 ? 1 : -1;
+          racer.overtakeTimer = 1.15;
+        }
+        desiredLane += racer.overtakeSide * (16 - hDist) * 0.42;
       }
     }
   }
@@ -315,9 +350,10 @@ export function stepAiRacer(
   const diffMult = difficulty === 'apex' ? 1.06 : difficulty === 'rookie' ? 0.78 : 0.92;
   const personalityMult =
     racer.personality === 'speed' ? 1.045 : racer.personality === 'drift' ? 0.985 : racer.personality === 'technical' ? 1.02 : 1.0;
+  const draftMult = draftingBoost ? 1.05 : 1.0;
   const straightSpeedMs = Math.min(
-    88,
-    (racer.maxSpeedKmh * racer.skill * diffMult * rubberBand * personalityMult) / 3.6,
+    90,
+    (racer.maxSpeedKmh * racer.skill * diffMult * rubberBand * personalityMult * draftMult) / 3.6,
   );
   const targetSpeedMs = Math.max(10, straightSpeedMs * targetSpeedFactor * alignFactor);
 

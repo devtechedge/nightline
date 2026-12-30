@@ -18,6 +18,7 @@ export class AudioEngine {
   private engineGain: GainNode | null = null;
   private effectsGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
+  private reverbMixGain: GainNode | null = null;
 
   private osc1: OscillatorNode | null = null;
   private osc2: OscillatorNode | null = null;
@@ -99,6 +100,29 @@ export class AudioEngine {
       this.effectsGain.connect(this.masterGain);
       this.musicGain.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
+
+      // Short procedural convolution reverb bus for tunnels, alleys, and hangars
+      if (this.ctx.createConvolver) {
+        const irLen = Math.floor(this.ctx.sampleRate * 0.55);
+        const irBuf = this.ctx.createBuffer(2, irLen, this.ctx.sampleRate);
+        for (let ch = 0; ch < 2; ch++) {
+          const chData = irBuf.getChannelData(ch);
+          for (let i = 0; i < irLen; i++) {
+            const decay = Math.pow(1 - i / irLen, 2.8);
+            const n = Math.sin(i * 12.9898 + ch * 78.233) * 43758.5453;
+            const noise = (n - Math.floor(n)) * 2 - 1;
+            chData[i] = noise * decay * 0.35;
+          }
+        }
+        const convolver = this.ctx.createConvolver();
+        convolver.buffer = irBuf;
+        this.reverbMixGain = this.ctx.createGain();
+        this.reverbMixGain.gain.value = 0;
+        this.engineGain.connect(convolver);
+        this.effectsGain.connect(convolver);
+        convolver.connect(this.reverbMixGain);
+        this.reverbMixGain.connect(this.masterGain);
+      }
 
       // Multi-oscillator saturated engine synthesizer
       this.osc1 = this.ctx.createOscillator();
@@ -255,19 +279,31 @@ export class AudioEngine {
     if (category === 'muscle') {
       this.osc1.type = 'sawtooth';
       this.osc2.type = 'square';
-      this.engShaper.curve = makeSaturationCurve(38);
+      this.engShaper.curve = makeSaturationCurve(40);
     } else if (category === 'motorcycle') {
       this.osc1.type = 'sawtooth';
       this.osc2.type = 'sawtooth';
-      this.engShaper.curve = makeSaturationCurve(28);
-    } else if (category === 'supercar' || category === 'hypercar' || category === 'track-car') {
+      this.engShaper.curve = makeSaturationCurve(32);
+    } else if (category === 'hypercar') {
+      this.osc1.type = 'sawtooth';
+      this.osc2.type = 'sawtooth';
+      this.engShaper.curve = makeSaturationCurve(36);
+    } else if (category === 'supercar' || category === 'track-car') {
       this.osc1.type = 'sawtooth';
       this.osc2.type = 'triangle';
-      this.engShaper.curve = makeSaturationCurve(30);
+      this.engShaper.curve = makeSaturationCurve(28);
     } else if (category === 'jdm-coupe') {
       this.osc1.type = 'sawtooth';
       this.osc2.type = 'square';
       this.engShaper.curve = makeSaturationCurve(24);
+    } else if (category === 'grand-tourer') {
+      this.osc1.type = 'triangle';
+      this.osc2.type = 'sawtooth';
+      this.engShaper.curve = makeSaturationCurve(26);
+    } else if (category === 'light-coupe') {
+      this.osc1.type = 'sawtooth';
+      this.osc2.type = 'triangle';
+      this.engShaper.curve = makeSaturationCurve(20);
     } else {
       this.osc1.type = 'sawtooth';
       this.osc2.type = 'triangle';
@@ -340,6 +376,26 @@ export class AudioEngine {
         kick.stop(now + 0.14);
       }
 
+      // 4th adaptive stem: warm filtered lead pad during high-speed runs or Heat 3+
+      if (step % 4 === 0 && (this.lastHeatLevel >= 3 || this.lastMusicEnergy > 0.72)) {
+        const padNotes = [110, 130.81, 164.81, 146.83];
+        const pad = this.ctx.createOscillator();
+        const pf = this.ctx.createBiquadFilter();
+        const pg = this.ctx.createGain();
+        pad.type = 'sawtooth';
+        pad.frequency.setValueAtTime(padNotes[(this.beatStep >> 2) % padNotes.length], now);
+        pf.type = 'lowpass';
+        pf.frequency.setValueAtTime(620 + this.lastMusicEnergy * 420, now);
+        pg.gain.setValueAtTime(0.001, now);
+        pg.gain.linearRampToValueAtTime(0.028, now + 0.18);
+        pg.gain.exponentialRampToValueAtTime(0.001, now + 0.92);
+        pad.connect(pf);
+        pf.connect(pg);
+        pg.connect(this.musicGain);
+        pad.start(now);
+        pad.stop(now + 0.95);
+      }
+
       this.beatStep += 1;
     }, 260);
   }
@@ -380,6 +436,8 @@ export class AudioEngine {
     nearestPoliceOffset?: { dx: number; dz: number } | null;
     chopperActive?: boolean;
     hornActive?: boolean;
+    turboTier?: number;
+    inCover?: boolean;
   }): void {
     if (!this.ctx || !this.unlocked || !this.osc1 || !this.osc2) return;
     if (this.ctx.state === 'suspended' && params.active) {
@@ -408,11 +466,15 @@ export class AudioEngine {
       this.engineGain.gain.setTargetAtTime(target, now, 0.07);
     }
 
-    // Turbo spool + blow-off flutter trigger on sharp lift-off
+    // Turbo spool + blow-off flutter trigger on sharp lift-off (scaled by turbo upgrade tier)
     if (this.lastSpool > 0.62 && params.turboSpool < 0.34 && params.active) {
-      this.playTurboFlutter(this.lastSpool);
+      this.playTurboFlutter(this.lastSpool, params.turboTier ?? 0);
     }
     this.lastSpool = params.turboSpool;
+
+    if (this.reverbMixGain) {
+      this.reverbMixGain.gain.setTargetAtTime(params.active && params.inCover ? 0.24 : 0.03, now, 0.22);
+    }
 
     if (this.turboOsc && this.turboGain) {
       this.turboOsc.frequency.setTargetAtTime(920 + params.turboSpool * 2650 + (params.nitrousActive ? 800 : 0), now, 0.06);
@@ -487,23 +549,26 @@ export class AudioEngine {
     }
   }
 
-  public playTurboFlutter(spoolStrength = 0.8): void {
+  public playTurboFlutter(spoolStrength = 0.8, turboTier = 0): void {
     if (!this.ctx || !this.effectsGain || this.settings.muted) return;
     const now = this.ctx.currentTime;
-    const pulses = spoolStrength > 0.8 ? 3 : 2;
+    const clampedTier = Math.max(0, Math.min(3, Math.round(turboTier)));
+    const pulses = Math.min(5, (spoolStrength > 0.8 ? 3 : 2) + (clampedTier >= 2 ? 1 : 0) + (clampedTier >= 3 ? 1 : 0));
+    const spacing = clampedTier >= 2 ? 0.056 : 0.068;
     for (let i = 0; i < pulses; i++) {
-      const t = now + i * 0.068;
+      const t = now + i * spacing;
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(1650 - i * 240, t);
-      osc.frequency.exponentialRampToValueAtTime(980, t + 0.055);
-      g.gain.setValueAtTime(0.04 * spoolStrength, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      const baseHz = 1520 + clampedTier * 180 - i * 210;
+      osc.frequency.setValueAtTime(Math.max(760, baseHz), t);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(540, baseHz * 0.6), t + 0.05);
+      g.gain.setValueAtTime((0.036 + clampedTier * 0.008) * spoolStrength * Math.pow(0.84, i), t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
       osc.connect(g);
       g.connect(this.effectsGain);
       osc.start(t);
-      osc.stop(t + 0.065);
+      osc.stop(t + 0.06);
     }
   }
 

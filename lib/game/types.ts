@@ -364,6 +364,9 @@ export interface VehiclePhysicsState {
   lastImpactIntensity?: number;
   shiftLight?: boolean;
   reversing?: boolean;
+  brakeHeat?: number; // 0..1 rotor glow intensity under hard braking
+  lastDriftDir?: -1 | 0 | 1;
+  driftTransitions?: number; // manji left-right transition counter in current chain
 }
 
 export interface PoliceUnitState {
