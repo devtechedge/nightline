@@ -171,3 +171,53 @@ export function buildSkyDome(): SkyDomeHandle {
   };
 }
 
+/**
+ * Lightweight pseudo-interior parallax room shader injected into building
+ * facade materials so skyscrapers reveal glowing office floors and vertical
+ * blinds from oblique driving angles at night with zero extra geometry.
+ */
+export function attachParallaxWindowShader(mat: THREE.MeshStandardMaterial): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vIntWorldPos;
+         varying vec3 vIntWorldNormal;`,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+         vIntWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+         vIntWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vIntWorldPos;
+         varying vec3 vIntWorldNormal;
+         float nlRoomHash(vec2 p) {
+           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+         }`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+         if (abs(vIntWorldNormal.y) < 0.35) {
+           vec3 viewDir = normalize(cameraPosition - vIntWorldPos);
+           vec2 cellCoord = vec2(vIntWorldPos.x + vIntWorldPos.z, vIntWorldPos.y) * 0.24;
+           vec2 cellId = floor(cellCoord);
+           vec2 local = fract(cellCoord) - 0.5;
+           float lit = step(0.54, nlRoomHash(cellId));
+           vec2 shift = local - viewDir.xy * 0.14;
+           float depthMask = smoothstep(0.46, 0.12, max(abs(shift.x), abs(shift.y)));
+           float warmMix = nlRoomHash(cellId + 7.3);
+           vec3 roomGlow = mix(vec3(0.45, 0.78, 1.0), vec3(1.0, 0.82, 0.52), warmMix);
+           totalEmissiveRadiance += roomGlow * lit * depthMask * 0.16;
+         }`,
+      );
+  };
+}
+
+

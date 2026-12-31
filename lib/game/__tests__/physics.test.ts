@@ -2,7 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getVehicleSpec } from "../../data/vehicles";
 import { computeVehicleStats, DEFAULT_UPGRADES } from "../../data/upgrades";
-import { bankPendingDriftScore, computeDraftFactor, createInitialPhysicsState, getAssistTuning, stepVehiclePhysics } from "../physics";
+import {
+  applyCornerDamage,
+  applyRigidBodyImpulse,
+  bankPendingDriftScore,
+  computeDraftFactor,
+  computeHydroplaneFactor,
+  createInitialPhysicsState,
+  evaluatePacejkaTire,
+  getAssistTuning,
+  resolveOBBvsOBB,
+  stepFourCornerSuspension,
+  stepVehiclePhysics,
+} from "../physics";
 import { isPointInsidePropOBB } from "../systems/WorldActivitySystem";
 import { neutralInput } from "./helpers";
 
@@ -340,4 +352,88 @@ test('spike blowout induces asymmetric pull and per-wheel wear accumulates on dr
   assert.ok((state.wheelWear?.[2] ?? 0) > 0, 'expected rear wheel wear to accumulate');
   assert.ok(typeof state.terrainPitch === 'number' && Number.isFinite(state.terrainPitch));
 });
+
+test('Pacejka tire solver obeys friction ellipse, load sensitivity, and hydroplaning', () => {
+  const dry = evaluatePacejkaTire({
+    slipAngleRad: 0.14,
+    slipRatio: 0,
+    normalLoadNorm: 0.25,
+    surfaceFriction: 1.0,
+    surfaceType: 'dry-asphalt',
+    weather: 'day',
+    speedMs: 40,
+    tempNorm: 0.65,
+    wearNorm: 0,
+    tirePressureTune: 1.0,
+  });
+  const combined = evaluatePacejkaTire({
+    slipAngleRad: 0.14,
+    slipRatio: 0.35,
+    normalLoadNorm: 0.25,
+    surfaceFriction: 1.0,
+    surfaceType: 'dry-asphalt',
+    weather: 'day',
+    speedMs: 40,
+    tempNorm: 0.65,
+    wearNorm: 0,
+    tirePressureTune: 1.0,
+  });
+  assert.ok(Math.abs(dry.fyNorm) > Math.abs(combined.fyNorm), 'combined braking/power slip should trim lateral force');
+  assert.ok(Math.abs(dry.selfAlignTorque) > 0, 'expected non-zero self-aligning torque under slip');
+
+  const dryHydro = computeHydroplaneFactor('dry-asphalt', 'day', 55, 0.2);
+  const puddleHydro = computeHydroplaneFactor('puddle', 'heavy-rain', 55, 0.6);
+  assert.equal(dryHydro, 1.0);
+  assert.ok(puddleHydro < 0.75, `expected puddle hydroplaning grip loss, got ${puddleHydro}`);
+});
+
+test('4-corner suspension normalizes Fz loads and shifts weight forward under braking', () => {
+  const spec = getVehicleSpec('kuro-s14');
+  const brakeOut = stepFourCornerSuspension({
+    x: 0,
+    z: 0,
+    heading: 0,
+    grounded: true,
+    latAccel: 0,
+    longAccel: -12,
+    steerInput: 0,
+    speedKmh: 120,
+    handlingScore: 60,
+    suspStiffTune: 1.0,
+    prevCompression: [0.065, 0.065, 0.065, 0.065],
+    prevTerrainPitch: 0,
+    prevTerrainRoll: 0,
+    prevBodyPitch: 0,
+    prevBodyRoll: 0,
+    dt: 1 / 60,
+    spec,
+  });
+  const sum = brakeOut.loads[0] + brakeOut.loads[1] + brakeOut.loads[2] + brakeOut.loads[3];
+  assert.ok(Math.abs(sum - 1.0) < 0.001, `expected corner loads sum ~1.0, got ${sum}`);
+  assert.ok(brakeOut.loads[0] + brakeOut.loads[1] > brakeOut.loads[2] + brakeOut.loads[3], 'braking should load front axle');
+});
+
+test('SAT OBB impulse conserves linear momentum and assigns localized corner damage', () => {
+  const m = resolveOBBvsOBB(
+    { cx: 0, cz: 0, heading: 0, halfWidth: 1.0, halfLength: 2.2 },
+    { cx: 1.6, cz: 0, heading: 0, halfWidth: 1.0, halfLength: 2.2 },
+  );
+  assert.equal(m.collided, true);
+  assert.ok(m.penetration > 0.3);
+
+  const va = { vx: 18, vz: 0, mass: 1400 };
+  const vb = { vx: -6, vz: 0, mass: 1800 };
+  const pBefore = va.vx * va.mass + vb.vx * vb.mass;
+  const imp = applyRigidBodyImpulse({ va, vb, manifold: { ...m, nx: -1, nz: 0 }, restitution: 0.4, friction: 0.1 });
+  const pAfter = (va.vx + imp.dvAx) * va.mass + (vb.vx + imp.dvBx) * vb.mass;
+  assert.ok(Math.abs(pBefore - pAfter) < 1e-4, `expected momentum conservation: ${pBefore} vs ${pAfter}`);
+
+  const spec = getVehicleSpec('kuro-s14');
+  const car = createInitialPhysicsState(0, 0, 0, spec);
+  applyCornerDamage(car, -0.45, 0.9, 28); // hit on front-right? dotFwd = -0.9 (front), dotRight = -0.45 (right)
+  assert.ok((car.cornerDamage?.front ?? 0) > 0.1, 'expected front corner damage');
+  assert.ok((car.radiatorLeak ?? 0) > 0, 'expected radiator leak on heavy front impact');
+  assert.ok((car.alignmentPull ?? 0) !== 0, 'expected bent steering alignment pull');
+});
+
 

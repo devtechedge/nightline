@@ -9,7 +9,14 @@ import {
 } from '@/lib/game/textures';
 import type { ColliderAABB } from '@/lib/game/physics';
 import type { WeatherMode } from '@/lib/game/types';
-import { buildSkyDome, createSeededRandom, getTrafficSignalPhase, type SignalPhase } from '@/lib/game/world/shaders';
+import {
+  attachParallaxWindowShader,
+  buildSkyDome,
+  createSeededRandom,
+  getTrafficSignalPhase,
+  type SignalPhase,
+} from '@/lib/game/world/shaders';
+import { buildVerticalStructures } from '@/lib/game/world/structures';
 import { buildRoadNetwork } from '@/lib/game/world/roads';
 import { buildHarborContainers } from '@/lib/game/world/harbor';
 import { buildSharedProps } from '@/lib/game/world/sharedProps';
@@ -127,6 +134,10 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     harbor: makeTowerMat(facadeSets.harbor, 0.9),
     mountain: new THREE.MeshStandardMaterial({ color: 0x1a2130, roughness: 0.88, metalness: 0.12 }),
   };
+  for (const k of ['downtown', 'neon', 'coast', 'harbor'] as const) {
+    attachParallaxWindowShader(matMap[k]);
+  }
+  const verticalStructs = buildVerticalStructures(group, disposables);
 
   const retailMatWarm = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -611,6 +622,7 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       airportTower.update(elapsed);
       downtownLandmarks.update(elapsed);
       coastLandmarks.update(elapsed);
+      verticalStructs.update(elapsed);
       sky.uniforms.uTime.value = elapsed;
       sky.uniforms.uLightning.value = lightningFlash;
       sky.uniforms.uSunsetFactor.value = sunsetFactor ?? (weather === 'sunset' ? 1 : 0);

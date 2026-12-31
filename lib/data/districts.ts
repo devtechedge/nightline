@@ -465,3 +465,90 @@ export const DESTRUCTIBLE_BILLBOARDS: DestructibleBillboardDef[] = [
   { id: 'bb-6', district: 'airport', x: 0, z: 480, heading: Math.PI / 2, rewardCash: 1400 },
 ];
 
+export interface TunnelZoneDef {
+  id: string;
+  name: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  ceilingY: number;
+}
+
+export interface OverpassDeckDef {
+  id: string;
+  name: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  deckY: number;
+  clearanceY: number;
+}
+
+export interface ChopShopDef {
+  id: string;
+  name: string;
+  district: DistrictId;
+  x: number;
+  z: number;
+  costCash: number;
+}
+
+export const TUNNEL_ZONES: TunnelZoneDef[] = [
+  { id: 'tun-harbor', name: 'Harbor Underpass Tunnel', minX: -498, maxX: -462, minZ: -120, maxZ: 20, ceilingY: 7.4 },
+  { id: 'tun-dt-cross', name: 'Midtown Express Tube', minX: -90, maxX: 90, minZ: -256, maxZ: -224, ceilingY: 7.2 },
+];
+
+export const OVERPASS_DECKS: OverpassDeckDef[] = [
+  { id: 'ov-skyway', name: 'Meridian Skyway Deck', minX: 466, maxX: 494, minZ: -220, maxZ: 20, deckY: 6.2, clearanceY: 5.4 },
+  { id: 'ov-parking', name: 'Downtown Spiral Roof', minX: 118, maxX: 162, minZ: -182, maxZ: -138, deckY: 8.0, clearanceY: 7.2 },
+];
+
+export const CHOP_SHOPS: ChopShopDef[] = [
+  { id: 'chop-harbor', name: 'Rustbelt Plate & Paint', district: 'harbor', x: -240, z: -120, costCash: 1500 },
+  { id: 'chop-neon', name: 'Underground Swap Shop', district: 'neon-quarter', x: 240, z: 120, costCash: 2000 },
+];
+
+/**
+ * Multi-layer elevation query supporting elevated overpass decks and rooftop
+ * pads with pass-underneath clearance.
+ */
+export function getSurfaceLayerAt(
+  x: number,
+  currentY: number,
+  z: number,
+): { y: number; layer: 'ground' | 'overpass' | 'tunnel'; zoneName?: string } {
+  const base = getGroundHeight(x, z);
+  for (const ov of OVERPASS_DECKS) {
+    if (x >= ov.minX && x <= ov.maxX && z >= ov.minZ && z <= ov.maxZ) {
+      // Only snap to upper deck if vehicle is already near or above deck height
+      if (currentY >= ov.deckY - 1.6) {
+        return { y: ov.deckY, layer: 'overpass', zoneName: ov.name };
+      }
+    }
+  }
+  for (const tun of TUNNEL_ZONES) {
+    if (x >= tun.minX && x <= tun.maxX && z >= tun.minZ && z <= tun.maxZ) {
+      return { y: base, layer: 'tunnel', zoneName: tun.name };
+    }
+  }
+  return { y: base, layer: 'ground' };
+}
+
+/** Smooth 0..1 factor for exposure darkening & canyon reverb inside tunnels/underpasses. */
+export function getTunnelFactorAt(x: number, z: number): number {
+  for (const tun of TUNNEL_ZONES) {
+    if (x >= tun.minX && x <= tun.maxX && z >= tun.minZ && z <= tun.maxZ) {
+      return 1;
+    }
+  }
+  for (const ov of OVERPASS_DECKS) {
+    if (x >= ov.minX && x <= ov.maxX && z >= ov.minZ && z <= ov.maxZ) {
+      return 0.68;
+    }
+  }
+  return 0;
+}
+
+

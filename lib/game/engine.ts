@@ -22,11 +22,13 @@ import {
 } from '@/lib/game/physics';
 import { buildVesperCity, CityBuildResult } from '@/lib/game/cityBuilder';
 import { buildAmbientAircraft, type AmbientTrafficHandle } from '@/lib/game/world/ambientTraffic';
+import { DestructiblesSystem } from '@/lib/game/world/destructibles';
+import { generatePoliceDispatchLine, hexToRadioColor } from '@/lib/game/police/radioScanner';
 import { buildVehicleMesh, clearVehicleTextureCaches, VehicleRig } from '@/lib/game/vehicleMesh';
 import { InputManager, VirtualTouchInput } from '@/lib/game/input';
 import { getVehicleSpec } from '@/lib/data/vehicles';
 import { computeVehicleStats, createDefaultCustomization, DEFAULT_UPGRADES } from '@/lib/data/upgrades';
-import { getDistrictAt, isInCoverZone, ROAD_GRID_LINES } from '@/lib/data/districts';
+import { getDistrictAt, getTunnelFactorAt, isInCoverZone, ROAD_GRID_LINES } from '@/lib/data/districts';
 import { RACE_EVENTS } from '@/lib/data/events';
 import { SpatialHashGrid } from '@/lib/game/spatialHash';
 import { RendererSystem } from '@/lib/game/systems/RendererSystem';
@@ -95,6 +97,7 @@ export class NightlineEngine {
   private colliderGrid = new SpatialHashGrid<ColliderAABB>(48);
   private playerRig!: VehicleRig;
   private ambientAircraft!: AmbientTrafficHandle;
+  private destructiblesSys!: DestructiblesSystem;
 
   private frameId = 0;
   private isTimeoutFrame = false;
@@ -209,8 +212,9 @@ export class NightlineEngine {
     this.trafficSys = new TrafficSystem(this.scene, 26);
     this.trafficSys.applyWeather(this.save.settings.weather);
     this.particleSys = new ParticleSystem(this.scene, 340, 380);
-    this.decalSys = new DecalSystem(this.scene, 420);
+    this.decalSys = new DecalSystem(this.scene, 640);
     this.ambientAircraft = buildAmbientAircraft(this.scene);
+    this.destructiblesSys = new DestructiblesSystem(this.scene);
 
     if (!this.rendererSys.isSoftwareGl) {
       this.rendererSys.renderer.compile(this.scene, this.camSys.camera);
@@ -841,6 +845,14 @@ export class NightlineEngine {
       this.showActivityCallout('NEAR MISS! +$150 (+NOS)');
       this.callbacks.onWorldActivityBonus?.(150, 'Near Miss');
     }
+    this.destructiblesSys?.update(simDt, this.physics, this.particleSys, (kind, bounty) => {
+      if (!this.eventSys.activeEvent) this.pursuitDir.addHeat(kind === 'hydrant' ? 8 : 3);
+      if (kind === 'hydrant') {
+        this.audioDir.playCollision(14, 'metal');
+        this.showActivityCallout(`HYDRANT SMASH! +$${bounty} Property Damage`);
+      }
+      this.callbacks.onWorldActivityBonus?.(bounty, 'Property Damage');
+    });
 
     this.replaySys.record(simDt, {
       t: this.elapsedSec,
@@ -896,6 +908,8 @@ export class NightlineEngine {
       this.colliderGrid.query(this.physics.x, this.physics.z, 22),
       this.inputRouter.isLookBackHeld(),
     );
+    const tunnelTarget = getTunnelFactorAt(this.physics.x, this.physics.z);
+    this.envSys.setTunnelFactor(tunnelTarget, dt);
     this.envSys.update(
       dt,
       this.elapsedSec,
@@ -904,6 +918,16 @@ export class NightlineEngine {
       this.rendererSys.bloomPass,
       Boolean(this.save.settings.dynamicTimeCycle),
     );
+    if (!this.rendererSys.isSoftwareGl && this.save.settings.quality === 'high') {
+      const distObj = getDistrictAt(this.physics.x, this.physics.z);
+      this.envSys.updateLocalProbe(
+        renderX,
+        renderY,
+        renderZ,
+        `${distObj.id}-${this.save.settings.weather}-${tunnelTarget > 0.5 ? 'tun' : 'open'}`,
+        this.playerRig.root,
+      );
+    }
 
     for (const mg of this.city.eventMarkers.values()) mg.rotation.y += simDt * 0.8;
     const beaconOn = Math.sin(this.elapsedSec * 3.2) > 0.25;
@@ -927,15 +951,24 @@ export class NightlineEngine {
     });
 
     if (
-      this.save.settings.aiRadioEnabled &&
-      this.elapsedSec - this.lastRadioPingSec > 42 &&
-      (this.pursuitDir.state.heatLevel >= 2 || this.physics.speedKmh > 250)
+      this.elapsedSec - this.lastRadioPingSec > 28 &&
+      this.pursuitDir.state.heatLevel >= 1 &&
+      !this.radioBanner
     ) {
       this.lastRadioPingSec = this.elapsedSec;
-      this.callbacks.onRadioEvent?.(
-        this.pursuitDir.state.heatLevel >= 2 ? 'pursuit' : 'high-speed',
-        `Heat ${this.pursuitDir.state.heatLevel} in ${distInfo.name} at ${Math.round(this.physics.speedKmh)} km/h`,
-      );
+      const line = generatePoliceDispatchLine({
+        heatLevel: this.pursuitDir.state.heatLevel,
+        districtName: distInfo.name,
+        speedKmh: this.physics.speedKmh,
+        inTunnel: tunnelTarget > 0.5,
+        chopperActive: this.pursuitDir.state.chopperActive,
+        vehicleColorName: hexToRadioColor(this.activeCustom.paintColor),
+        tickSeed: Math.floor(this.elapsedSec),
+      });
+      this.showRadioBanner(line);
+      if (this.save.settings.aiRadioEnabled && this.pursuitDir.state.heatLevel >= 2) {
+        this.callbacks.onRadioEvent?.('pursuit', line);
+      }
     }
 
     this.distSaveTimer += dt;
@@ -964,6 +997,14 @@ export class NightlineEngine {
     const caAmount = (this.physics.nitrousActive ? 0.0045 : 0) + speedNorm * 0.0028;
     const bustedDesat = Math.min(1, Math.max(0, this.pursuitDir.state.bustedProgress)) * 0.9;
     const damageDesat = Math.max(bustedDesat, Math.max(0, (this.physics.damage - 0.55) / 0.45) * 0.45);
+    const isRaining = this.save.settings.weather === 'light-rain' || this.save.settings.weather === 'heavy-rain';
+    const isNightish = this.save.settings.weather !== 'day';
+    const motionBlur = Math.max(0, Math.min(1, (this.physics.speedKmh - 135) / 210)) * (this.physics.nitrousActive ? 1.0 : 0.72);
+    const rainDrops = isRaining && (inCockpit || this.camSys.mode === 'hood')
+      ? this.save.settings.weather === 'heavy-rain'
+        ? 0.92
+        : 0.55
+      : 0;
     this.rendererSys.setPostFX({
       lut: 'none',
       dofBlur: 0,
@@ -972,6 +1013,11 @@ export class NightlineEngine {
       damageDesat,
       impactFlash: this.impactFlashTimer,
       grainAmount: 0.014,
+      motionBlur,
+      anamorphic: isNightish ? 0.28 : 0.06,
+      wetSheen: isRaining ? (this.save.settings.weather === 'heavy-rain' ? 0.95 : 0.65) : 0,
+      rainDrops,
+      wiperAngle: isRaining ? this.elapsedSec * 4.2 : 0,
       timeSec: this.elapsedSec,
     });
     this.rendererSys.render();
@@ -1077,6 +1123,7 @@ export class NightlineEngine {
     this.decalSys?.dispose();
     this.playerRig?.dispose();
     this.ambientAircraft?.dispose();
+    this.destructiblesSys?.dispose();
     this.city?.dispose();
     clearVehicleTextureCaches();
     this.envSys?.dispose();

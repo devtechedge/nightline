@@ -115,6 +115,7 @@ export class EnvironmentSystem {
 
   public currentWeather: WeatherMode = 'day';
   public currentWetness = 0;
+  public tunnelFactor = 0;
 
   private readonly scene: THREE.Scene;
   private readonly renderer: THREE.WebGLRenderer;
@@ -123,6 +124,12 @@ export class EnvironmentSystem {
   private readonly fog: THREE.FogExp2;
   private readonly bgColor: THREE.Color;
   private inGarage = false;
+  private readonly probeTarget = new THREE.WebGLCubeRenderTarget(64, {
+    generateMipmaps: true,
+    minFilter: THREE.LinearMipmapLinearFilter,
+  });
+  private readonly probeCamera = new THREE.CubeCamera(1.5, 450, this.probeTarget);
+  private lastProbeKey = '';
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, initialWeather: WeatherMode, shadowsEnabled: boolean) {
     this.scene = scene;
@@ -155,14 +162,16 @@ export class EnvironmentSystem {
     this.keyLight.position.set(140, 165, 105);
     if (shadowsEnabled) {
       this.keyLight.castShadow = true;
-      this.keyLight.shadow.mapSize.set(1024, 1024);
-      const d = 78;
+      this.keyLight.shadow.mapSize.set(2048, 2048);
+      const d = 64;
       this.keyLight.shadow.camera.left = -d;
       this.keyLight.shadow.camera.right = d;
       this.keyLight.shadow.camera.top = d;
       this.keyLight.shadow.camera.bottom = -d;
+      this.keyLight.shadow.camera.near = 2;
+      this.keyLight.shadow.camera.far = 420;
       this.keyLight.shadow.bias = -0.0005;
-      this.keyLight.shadow.normalBias = 0.025;
+      this.keyLight.shadow.normalBias = 0.065;
     }
     this.scene.add(this.keyLight);
 
@@ -371,9 +380,9 @@ export class EnvironmentSystem {
     this.hemiLight.intensity = c.hemiIntensity;
     this.rimLight.color.copy(c.rimColor);
     this.rimLight.intensity = c.rimIntensity;
-    this.renderer.toneMappingExposure = c.exposure;
-    this.scene.environmentIntensity = c.envIntensity;
-    bloomPass.strength = c.bloomStrength;
+    this.renderer.toneMappingExposure = c.exposure * (1 - this.tunnelFactor * 0.28);
+    this.scene.environmentIntensity = c.envIntensity * (1 - this.tunnelFactor * 0.42);
+    bloomPass.strength = c.bloomStrength + this.tunnelFactor * 0.14;
 
     const targetDay = this.currentWeather === 'day' ? 1 : 0;
     const targetSunset = this.currentWeather === 'sunset' ? 1 : 0;
@@ -397,9 +406,32 @@ export class EnvironmentSystem {
     void elapsedSec;
   }
 
+  /** Throttled low-res local CubeCamera capture on district or weather shifts (with PMREM fallback). */
+  public updateLocalProbe(x: number, y: number, z: number, key: string, hideObject?: THREE.Object3D): void {
+    if (this.inGarage || key === this.lastProbeKey) return;
+    this.lastProbeKey = key;
+    const wasVisible = hideObject ? hideObject.visible : true;
+    if (hideObject) hideObject.visible = false;
+    try {
+      this.probeCamera.position.set(x, y + 2.2, z);
+      this.probeCamera.update(this.renderer, this.scene);
+      this.scene.environment = this.probeTarget.texture;
+    } catch {
+      this.applyImmediateEnv(this.currentWeather);
+    } finally {
+      if (hideObject) hideObject.visible = wasVisible;
+    }
+  }
+
+  public setTunnelFactor(target: number, dt: number): void {
+    const clamped = Math.max(0, Math.min(1, target));
+    this.tunnelFactor += (clamped - this.tunnelFactor) * Math.min(1, dt * 6);
+  }
+
   public dispose(): void {
     this.dayEnvTex?.dispose();
     this.sunsetEnvTex?.dispose();
     this.nightEnvTex?.dispose();
+    this.probeTarget.dispose();
   }
 }

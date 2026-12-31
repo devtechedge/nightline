@@ -112,6 +112,17 @@ export class RendererSystem {
     if (params.damageDesat !== undefined) u.uDamageDesat.value = Math.max(0, Math.min(1, params.damageDesat));
     if (params.impactFlash !== undefined) u.uImpactFlash.value = Math.max(0, Math.min(1, params.impactFlash));
     if (params.timeSec !== undefined) u.uTime.value = params.timeSec;
+    if (params.motionBlur !== undefined) {
+      u.uMotionBlur.value = this.quality === 'performance' ? 0 : Math.max(0, Math.min(1, params.motionBlur));
+    }
+    if (params.anamorphic !== undefined) {
+      u.uAnamorphic.value = this.quality === 'performance' ? 0 : Math.max(0, Math.min(0.8, params.anamorphic));
+    }
+    if (params.wetSheen !== undefined) {
+      u.uWetSheen.value = this.quality === 'performance' ? 0 : Math.max(0, Math.min(1, params.wetSheen));
+    }
+    if (params.rainDrops !== undefined) u.uRainDrops.value = Math.max(0, Math.min(1, params.rainDrops));
+    if (params.wiperAngle !== undefined) u.uWiperAngle.value = params.wiperAngle;
     if (params.grainAmount !== undefined) {
       u.uGrainAmount.value = this.quality === 'performance' ? 0 : Math.max(0, Math.min(0.06, params.grainAmount));
     } else if (this.quality === 'performance') {

@@ -398,6 +398,20 @@ export interface VehiclePhysicsState {
   wheelTemps?: [number, number, number, number]; // FL, FR, RL, RR (0..1)
   wheelWear?: [number, number, number, number]; // FL, FR, RL, RR (0..1)
   puncturedSide?: -1 | 0 | 1; // asymmetric pull on spike blowout
+  cornerCompression?: [number, number, number, number]; // FL, FR, RL, RR meters (0..0.16)
+  cornerLoads?: [number, number, number, number]; // FL, FR, RL, RR normalized Fz (~0.25 each at rest)
+  cornerDamage?: { front: number; rear: number; left: number; right: number }; // 0..1 localized crush
+  selfAlignTorque?: number; // pneumatic-trail counter-steer feedback (-1..1)
+  absActive?: boolean;
+  tcsActive?: boolean;
+  escActive?: boolean;
+  backfirePop?: boolean; // true for frames triggering exhaust overrun crackle/flame
+  evBatteryTemp?: number; // 0..1 thermal derate for electric hyper-GT
+  alignmentPull?: number; // persistent bent steering pull from front-corner hits (-0.25..0.25)
+  radiatorLeak?: number; // 0..1 heat accumulation from heavy front damage
+  gearboxGrind?: number; // 0..1 shift harshness from severe rear/underbody damage
+  drivetrainLayout?: 'FWD' | 'RWD' | 'AWD';
+  activeAeroAngle?: number; // 0..1 wing airbrake deployment angle
 }
 
 export interface PoliceUnitState {

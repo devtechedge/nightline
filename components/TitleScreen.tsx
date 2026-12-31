@@ -28,7 +28,7 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
         className="pointer-events-none fixed inset-x-0 top-0 h-64"
         style={{
           background: isDay
-            ? 'linear-gradient(180deg, rgba(12,24,44,0.52) 0%, rgba(12,24,44,0.18) 56%, rgba(12,24,44,0) 100%)'
+            ? 'linear-gradient(180deg, rgba(8,18,36,0.72) 0%, rgba(10,22,42,0.34) 58%, rgba(12,24,44,0) 100%)'
             : 'linear-gradient(180deg, rgba(5,8,17,0.82) 0%, rgba(5,8,17,0.38) 58%, rgba(5,8,17,0) 100%)',
         }}
       />
@@ -36,7 +36,7 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
         className="pointer-events-none fixed inset-x-0 bottom-0 h-36"
         style={{
           background: isDay
-            ? 'linear-gradient(0deg, rgba(10,18,32,0.58) 0%, rgba(10,18,32,0.18) 56%, rgba(10,18,32,0) 100%)'
+            ? 'linear-gradient(0deg, rgba(10,18,32,0.68) 0%, rgba(10,18,32,0.24) 56%, rgba(10,18,32,0) 100%)'
             : 'linear-gradient(0deg, rgba(5,8,17,0.88) 0%, rgba(5,8,17,0.35) 60%, rgba(5,8,17,0) 100%)',
         }}
       />
@@ -46,7 +46,7 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
         <div className="space-y-3 sm:space-y-4 max-w-xl pointer-events-auto min-w-0">
           <svg
             viewBox="0 0 460 104"
-            className="w-[172px] sm:w-[340px] md:w-[460px] max-w-full h-auto"
+            className="w-[172px] sm:w-[340px] md:w-[460px] max-w-full h-auto drop-shadow-[0_2px_8px_rgba(4,10,22,0.55)]"
             role="img"
             aria-label="NIGHTLINE: VESPER CITY"
           >
@@ -64,11 +64,11 @@ export function TitleScreen({ onStartDriving, onOpenGarage }: TitleScreenProps) 
               >
                 NIGHTLINE
               </text>
-              <line x1="48" y1="74" x2="430" y2="74" stroke="#22d3ee" strokeWidth="2" strokeOpacity="0.65" />
+              <line x1="48" y1="74" x2="430" y2="74" stroke="#22d3ee" strokeWidth="2" strokeOpacity="0.8" />
               <text
                 x="50"
                 y="95"
-                fill="#cbd5e1"
+                fill="#f1f5f9"
                 fontFamily="var(--font-jakarta), sans-serif"
                 fontWeight="600"
                 fontSize="16"

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nightline-vesper-v2';
+const CACHE_NAME = 'nightline-vesper-v3';
 const STATIC_ASSETS = [
   '/',
   '/manifest.webmanifest',

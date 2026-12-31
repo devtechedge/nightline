@@ -134,6 +134,12 @@ export class DamageAndFxSystem {
         spec.geometry.wheelbase * 0.42,
         isWet,
         rig.isBike,
+        {
+          surface: surf,
+          tireTemp: temp,
+          punctured: (physics.tirePunctureTimer ?? 0) > 0,
+          slipRatioScale: 0.9 + Math.min(0.65, physics.driftAngleDeg / 65),
+        },
       );
     } else if ((isWet || isGravel) && physics.speedKmh > 55) {
       const chance = isPuddle ? 0.82 : isGravel ? 0.58 : 0.4;
@@ -176,14 +182,34 @@ export class DamageAndFxSystem {
       );
     }
 
-    // Exhaust backfire pops during aggressive high-RPM shifts
-    if (physics.shiftCooldown > 0.11 && physics.speedKmh > 65 && this.rng.next() < 0.45) {
+    // Exhaust backfire pops during aggressive high-RPM shifts or lift-off overrun
+    if (
+      (physics.backfirePop || (physics.shiftCooldown > 0.11 && physics.speedKmh > 65)) &&
+      this.rng.next() < (physics.backfirePop ? 0.65 : 0.45)
+    ) {
       particles.emitBackfire(
         renderX + bx,
         renderY + 0.38,
         renderZ + bz,
         Math.sin(renderHeading),
         Math.cos(renderHeading),
+      );
+    }
+
+    // Extra white steam jet if radiator is leaking from heavy front damage
+    if ((physics.radiatorLeak ?? 0) > 0.2 && this.rng.next() < 0.35) {
+      const fx = -Math.sin(renderHeading) * 1.55;
+      const fz = -Math.cos(renderHeading) * 1.55;
+      particles.spawn(
+        renderX + fx,
+        renderY + 0.92,
+        renderZ + fz,
+        this.rng.signed() * 0.45,
+        2.1 + this.rng.next() * 1.2,
+        this.rng.signed() * 0.45,
+        0.52,
+        0.68,
+        0xf1f5f9,
       );
     }
 

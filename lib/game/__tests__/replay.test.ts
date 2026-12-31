@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { interpolateReplayFrame, ReplayRecorder } from "../systems/ReplayRecorder";
 import { computeGhostDeltaMs, deserializeGhostRun, sampleGhostAtTime, serializeGhostRun } from "../systems/GhostSystem";
+import { decodeReplayFrames, encodeReplayFrames } from "../systems/replayDelta";
+import { advanceTurfControl, decodeBuildShareCode, encodeBuildShareCode, TURF_CREWS } from "../turfControl";
 import type { ReplayFrame } from "../types";
 
 
@@ -105,3 +107,62 @@ test('ReplayRecorder supports Director camera presets, frame stepping, and event
   const hud = rec.getHudState();
   assert.ok(hud && Array.isArray(hud.markers) && hud.markers.length >= 1);
 });
+
+test('encodeReplayFrames and decodeReplayFrames round-trip quantized telemetry accurately', () => {
+  const sample: ReplayFrame[] = Array.from({ length: 12 }, (_, i) => ({
+    t: i / 60,
+    x: i * 1.25,
+    y: Math.sin(i * 0.2) * 0.5,
+    z: -i * 2.5,
+    heading: i * 0.05,
+    pitch: 0,
+    roll: 0,
+    steer: 0,
+    speedKmh: 100 + i * 3.5,
+    nitrousActive: i % 3 === 0,
+    braking: i === 10,
+    wheelSpin: 0,
+    bikeLean: 0,
+    wheelieAngle: 0,
+  }));
+  const encoded = encodeReplayFrames(sample, 60);
+  const decoded = decodeReplayFrames(encoded);
+  assert.equal(decoded.length, sample.length);
+  for (let i = 0; i < sample.length; i++) {
+    assert.ok(Math.abs(decoded[i].t - sample[i].t) < 0.002);
+    assert.ok(Math.abs(decoded[i].x - sample[i].x) < 0.02);
+    assert.ok(Math.abs(decoded[i].y - sample[i].y) < 0.02);
+    assert.ok(Math.abs(decoded[i].z - sample[i].z) < 0.02);
+    assert.ok(Math.abs(decoded[i].heading - sample[i].heading) < 0.002);
+    assert.ok(Math.abs(decoded[i].speedKmh - sample[i].speedKmh) < 0.2);
+    assert.equal(decoded[i].nitrousActive, sample[i].nitrousActive);
+    assert.equal(decoded[i].braking, sample[i].braking);
+  }
+  assert.throws(() => decodeReplayFrames('{"v":2,"data":[]}'));
+});
+
+test('advanceTurfControl tracks district takeover and build share codes round-trip safely', () => {
+  assert.equal(TURF_CREWS.length, 5);
+  const step1 = advanceTurfControl({}, 'downtown', 60);
+  assert.equal(step1.takenOver, false);
+  assert.equal(step1.next.downtown, 60);
+
+  const step2 = advanceTurfControl(step1.next, 'downtown', 55);
+  assert.equal(step2.takenOver, true);
+  assert.equal(step2.next.downtown, 100);
+
+  const step3 = advanceTurfControl(step2.next, 'downtown', 20);
+  assert.equal(step3.takenOver, false);
+  assert.equal(step3.next.downtown, 100);
+
+  const code = encodeBuildShareCode({
+    vehicleId: 'kuro-s14',
+    upgrades: { engine: 3, turbo: 2, tires: 2, suspension: 2, brakes: 1, transmission: 2, nitrous: 3, weight: 1 },
+  });
+  const parsed = decodeBuildShareCode(code);
+  assert.equal(parsed.v, 1);
+  assert.equal(parsed.vehicleId, 'kuro-s14');
+  assert.equal(parsed.upgrades.engine, 3);
+  assert.throws(() => decodeBuildShareCode('{"v":1}'));
+});
+

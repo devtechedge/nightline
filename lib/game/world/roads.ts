@@ -147,49 +147,54 @@ export function buildRoadNetwork(
       varying vec3 vWorldPos;
 
       float waveHeight(vec2 p, float t, float storm) {
-        float w1 = sin(p.x * 0.055 + p.y * 0.028 + t * (1.1 + storm * 0.6)) * 0.45;
-        float w2 = sin(p.x * -0.038 + p.y * 0.072 + t * (1.45 + storm * 0.8)) * 0.30;
-        float w3 = sin(p.x * 0.14 - p.y * 0.11 + t * (2.2 + storm * 1.1)) * 0.14;
-        float w4 = cos(p.x * 0.27 + p.y * 0.23 - t * 2.8) * (0.06 + storm * 0.06);
-        return (w1 + w2 + w3 + w4) * (0.75 + storm * 0.85);
+        // Layered Gerstner-inspired trochoidal wave profile (sharper crests, flatter troughs)
+        float w1 = pow(0.5 + 0.5 * sin(p.x * 0.052 + p.y * 0.026 + t * (1.15 + storm * 0.6)), 1.6) * 0.62;
+        float w2 = pow(0.5 + 0.5 * sin(p.x * -0.039 + p.y * 0.068 + t * (1.48 + storm * 0.85)), 1.5) * 0.42;
+        float w3 = sin(p.x * 0.145 - p.y * 0.115 + t * (2.25 + storm * 1.15)) * 0.16;
+        float w4 = cos(p.x * 0.28 + p.y * 0.22 - t * 2.9) * (0.07 + storm * 0.08);
+        return (w1 + w2 + w3 + w4) * (0.78 + storm * 0.92);
       }
 
       void main() {
         vec2 wp = vWorldPos.xz;
-        float eps = 0.9;
+        float eps = 0.85;
+        float hC = waveHeight(wp, uTime, uWetness);
         float hL = waveHeight(wp - vec2(eps, 0.0), uTime, uWetness);
         float hR = waveHeight(wp + vec2(eps, 0.0), uTime, uWetness);
         float hD = waveHeight(wp - vec2(0.0, eps), uTime, uWetness);
         float hU = waveHeight(wp + vec2(0.0, eps), uTime, uWetness);
-        vec3 N = normalize(vec3((hL - hR) * 0.42, 1.0, (hD - hU) * 0.42));
+        vec3 N = normalize(vec3((hL - hR) * 0.48, 1.0, (hD - hU) * 0.48));
 
         vec3 V = normalize(cameraPosition - vWorldPos);
         float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.6);
         fresnel = clamp(fresnel * 0.85 + 0.08, 0.0, 0.92);
 
-        // Distance from city seawall perimeter for coastal shallows & foam
+        // Coastal bathymetry: turquoise shallows transitioning to deep bay navy
         float edgeDist = max(abs(wp.x), abs(wp.y)) - uWorldHalf;
-        float coastMask = 1.0 - smoothstep(0.0, 58.0, max(0.0, edgeDist));
-        vec3 waterCol = mix(uDeepColor, uShallowColor, coastMask * 0.65);
+        float coastMask = 1.0 - smoothstep(0.0, 72.0, max(0.0, edgeDist));
+        vec3 waterCol = mix(uDeepColor, uShallowColor, coastMask * 0.72);
 
-        // Fresnel sky reflection + subtle harbor city-glow at night
         vec3 reflCol = mix(uSkyColor, vec3(0.08, 0.22, 0.38), uWetness * 0.45);
-        float cityGlow = (1.0 - uDayMix) * exp(-max(0.0, edgeDist) * 0.008) * 0.32;
-        reflCol += vec3(0.28, 0.46, 0.72) * cityGlow;
+        float cityGlow = (1.0 - uDayMix) * exp(-max(0.0, edgeDist) * 0.008) * 0.34;
+        reflCol += vec3(0.28, 0.46, 0.74) * cityGlow;
         vec3 col = mix(waterCol, reflCol, fresnel);
 
         // Sun / Moon specular shimmer
         vec3 H = normalize(uSunDir + V);
-        float specTight = pow(max(dot(N, H), 0.0), 140.0) * (1.25 + uDayMix * 0.8);
-        float specBroad = pow(max(dot(N, H), 0.0), 22.0) * 0.22;
+        float specTight = pow(max(dot(N, H), 0.0), 160.0) * (1.35 + uDayMix * 0.85);
+        float specBroad = pow(max(dot(N, H), 0.0), 22.0) * 0.24;
         col += uSunColor * (specTight + specBroad);
 
-        // Animated shoreline foam hugging the seawall perimeter
-        float foamBand = (1.0 - smoothstep(0.0, 14.0, abs(edgeDist - 2.5)));
+        // Trochoidal wave crest whitecaps + animated shoreline surf foam
+        float crestFoam = smoothstep(0.86 - uWetness * 0.2, 1.18, hC);
+        float foamBand = (1.0 - smoothstep(0.0, 16.0, abs(edgeDist - 2.5)));
         float foamWave = sin(edgeDist * 0.55 - uTime * 2.2 + sin(wp.x * 0.08 + wp.y * 0.08) * 2.0);
-        float foam = foamBand * smoothstep(0.15, 0.85, foamWave + uWetness * 0.35 + 0.25);
-        vec3 foamColor = mix(vec3(0.45, 0.58, 0.72), vec3(0.88, 0.94, 0.98), uDayMix * 0.75 + 0.25);
-        col = mix(col, foamColor, clamp(foam * 0.65, 0.0, 0.78));
+        float foam = max(
+          crestFoam * (0.45 + uWetness * 0.4),
+          foamBand * smoothstep(0.15, 0.85, foamWave + uWetness * 0.35 + 0.25)
+        );
+        vec3 foamColor = mix(vec3(0.48, 0.62, 0.76), vec3(0.92, 0.96, 1.0), uDayMix * 0.75 + 0.25);
+        col = mix(col, foamColor, clamp(foam * 0.68, 0.0, 0.82));
 
         // Lightning flash sheen across wet bay waves
         col += vec3(0.55, 0.72, 0.98) * uLightning * (0.2 + fresnel * 0.45);

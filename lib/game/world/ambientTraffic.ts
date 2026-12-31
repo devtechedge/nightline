@@ -76,6 +76,40 @@ export function buildAmbientAircraft(scene: THREE.Scene): AmbientTrafficHandle {
   jet.add(fuse, nose, wing, tailH, tailV, engL, engR, navRed, navGreen, strobeTail, trailL, trailR);
   jet.rotation.y = -Math.PI / 2;
   group.add(jet);
+
+  // Illuminated harbor cargo ship & ferry circling perimeter Vesper Bay with wakes
+  const shipHullMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65, metalness: 0.4 });
+  const shipDeckMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.55, metalness: 0.3 });
+  const cabinLitMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
+  const wakeMat = new THREE.MeshBasicMaterial({
+    color: 0xe0f2fe,
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const hullGeo = new THREE.BoxGeometry(11, 5.2, 46);
+  const bridgeGeo = new THREE.BoxGeometry(9.5, 8.5, 9);
+  const winGeo = new THREE.BoxGeometry(9.8, 1.4, 3.2);
+  const cargoGeo = new THREE.BoxGeometry(8.5, 4.0, 26);
+  const wakeGeo = new THREE.PlaneGeometry(16, 48);
+  wakeGeo.rotateX(-Math.PI / 2);
+  disposables.push(shipHullMat, shipDeckMat, cabinLitMat, wakeMat, hullGeo, bridgeGeo, winGeo, cargoGeo, wakeGeo);
+
+  const ship = new THREE.Group();
+  const hull = new THREE.Mesh(hullGeo, shipHullMat);
+  hull.position.y = 2.0;
+  const bridge = new THREE.Mesh(bridgeGeo, bodyMat);
+  bridge.position.set(0, 7.2, 14);
+  const winBand = new THREE.Mesh(winGeo, cabinLitMat);
+  winBand.position.set(0, 9.8, 14);
+  const cargo = new THREE.Mesh(cargoGeo, shipDeckMat);
+  cargo.position.set(0, 6.0, -5);
+  const wake = new THREE.Mesh(wakeGeo, wakeMat);
+  wake.position.set(0, 0.08, 44);
+  ship.add(hull, bridge, winBand, cargo, wake);
+  group.add(ship);
+
   scene.add(group);
 
   return {
@@ -86,6 +120,11 @@ export function buildAmbientAircraft(scene: THREE.Scene): AmbientTrafficHandle {
       strobeTail.visible = blink;
       navRed.visible = Math.sin(elapsedSec * 2.2) > -0.2;
       navGreen.visible = navRed.visible;
+
+      // Harbor cargo ship slowly cruises the outer east bay past Meridian Coast
+      const shipZ = ((elapsedSec * 12 + 600) % 1800) - 900;
+      ship.position.set(845, -0.15 + Math.sin(elapsedSec * 0.9) * 0.18, shipZ);
+      ship.rotation.y = Math.PI;
     },
     dispose: () => {
       scene.remove(group);

@@ -199,6 +199,23 @@ export function buildCockpitRig(spec: VehicleSpec, accentHex: string): CockpitRi
     ctx.fillStyle = physics.nitrousActive ? '#67e8f9' : '#0ea5e9';
     ctx.fillRect(14, 108, Math.round((nosBand / 12) * 228), 10);
 
+    // Live dashboard warning badges (ABS / TCS / ESC / TPMS / TEMP)
+    const badges: Array<[string, boolean, string]> = [
+      ['ABS', Boolean(physics.absActive), '#f59e0b'],
+      ['TCS', Boolean(physics.tcsActive), '#fbbf24'],
+      ['ESC', Boolean(physics.escActive), '#38bdf8'],
+      ['TPMS', (physics.tirePunctureTimer ?? 0) > 0, '#ef4444'],
+      ['TMP', (physics.radiatorLeak ?? 0) > 0.25 || (physics.evBatteryTemp ?? 0) > 0.78, '#fb7185'],
+    ];
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'left';
+    let bx = 14;
+    for (const [label, active, color] of badges) {
+      ctx.fillStyle = active ? color : '#1e293b';
+      ctx.fillText(label, bx, 42);
+      bx += label.length * 7 + 8;
+    }
+
     clusterTex.needsUpdate = true;
   };
 
