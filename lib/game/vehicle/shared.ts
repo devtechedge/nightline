@@ -36,7 +36,8 @@ export interface VehicleRig {
   isBike: boolean;
   cockpit?: CockpitRigHandle;
   setCockpitView?: (active: boolean) => void;
-  setDamageLevel?: (damage: number) => void;
+  setDamageLevel?: (damage: number, elapsedSec?: number) => void;
+  setBrakeHeat?: (heat: number) => void;
   setLod?: (tier: 0 | 1 | 2) => void;
   dispose: () => { geometries: number; materials: number };
 }

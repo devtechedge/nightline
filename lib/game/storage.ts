@@ -1,6 +1,7 @@
 import { DistrictId, GameSettings, OwnedVehicleState, SaveDataV1, WorldProgress } from '@/lib/game/types';
 import { getVehicleSpec, VEHICLES } from '@/lib/data/vehicles';
-import { createDefaultCustomization, DEFAULT_UPGRADES } from '@/lib/data/upgrades';
+import { createDefaultCustomization, DEFAULT_TUNING, DEFAULT_UPGRADES, normalizeTuning } from '@/lib/data/upgrades';
+import { createDefaultDailyChallengeState } from '@/lib/game/dailyChallenge';
 
 export const SAVE_STORAGE_KEY = 'nightline_vesper_city_save_v1';
 
@@ -24,6 +25,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   rubberBanding: true,
   radioEnabled: true,
   aiRadioEnabled: false,
+  dynamicTimeCycle: false,
   keyBindings: {
     throttle: 'KeyW',
     brake: 'KeyS',
@@ -42,6 +44,7 @@ export function createInitialOwnedVehicle(vehicleId: string): OwnedVehicleState 
     vehicleId: spec.id,
     upgrades: { ...DEFAULT_UPGRADES },
     customization: createDefaultCustomization(spec),
+    tuning: { ...DEFAULT_TUNING },
     wins: 0,
     distanceKm: 0,
   };
@@ -92,6 +95,7 @@ export function createDefaultSave(): SaveDataV1 {
     },
     settings: { ...DEFAULT_SETTINGS, keyBindings: { ...DEFAULT_SETTINGS.keyBindings } },
     worldProgress: createDefaultWorldProgress(),
+    dailyChallenge: createDefaultDailyChallengeState(),
     savedAt: new Date().toISOString(),
   };
 }
@@ -125,6 +129,7 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV1 {
           ...(e.customization && typeof e.customization === 'object' ? e.customization : {}),
           decals: Array.isArray(e.customization?.decals) ? e.customization.decals.slice(0, 12) : [],
         },
+        tuning: normalizeTuning(e.tuning),
         wins: typeof e.wins === 'number' ? Math.max(0, e.wins) : 0,
         distanceKm: typeof e.distanceKm === 'number' ? Math.max(0, e.distanceKm) : 0,
       };
@@ -219,6 +224,19 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV1 {
         smashedBillboardIds: filterStr(wp.smashedBillboardIds),
         jumpedRampIds: filterStr(wp.jumpedRampIds),
         discoveredDistrictIds: discovered.length > 0 ? discovered : ['downtown'],
+      };
+    })(),
+    dailyChallenge: (() => {
+      const dc = obj.dailyChallenge as Partial<NonNullable<SaveDataV1['dailyChallenge']>> | undefined;
+      if (!dc || typeof dc !== 'object') return createDefaultDailyChallengeState();
+      return {
+        streak: typeof dc.streak === 'number' && Number.isFinite(dc.streak) ? Math.max(0, Math.round(dc.streak)) : 0,
+        bestStreak:
+          typeof dc.bestStreak === 'number' && Number.isFinite(dc.bestStreak)
+            ? Math.max(0, Math.round(dc.bestStreak))
+            : 0,
+        lastCompletedDate: typeof dc.lastCompletedDate === 'string' ? dc.lastCompletedDate : null,
+        history: dc.history && typeof dc.history === 'object' ? { ...dc.history } : {},
       };
     })(),
     savedAt: typeof obj.savedAt === 'string' ? obj.savedAt : new Date().toISOString(),

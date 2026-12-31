@@ -7,6 +7,7 @@ interface LiveryEditorCanvasProps {
   paintColor: string;
   decals: VinylDecal[];
   selectedDecalId: string | null;
+  mirrorSymmetry?: boolean;
   onSelectDecal: (id: string) => void;
   onMoveDecal: (id: string, x: number, y: number) => void;
 }
@@ -18,6 +19,7 @@ export function LiveryEditorCanvas({
   paintColor,
   decals,
   selectedDecalId,
+  mirrorSymmetry = false,
   onSelectDecal,
   onMoveDecal,
 }: LiveryEditorCanvasProps) {
@@ -128,14 +130,30 @@ export function LiveryEditorCanvas({
     ctx.stroke();
 
     // Centerline guides
-    ctx.strokeStyle = 'rgba(34,211,238,0.22)';
+    ctx.strokeStyle = mirrorSymmetry ? 'rgba(251,191,36,0.65)' : 'rgba(34,211,238,0.22)';
+    ctx.lineWidth = mirrorSymmetry ? 1.5 : 1;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(22, CANVAS_H / 2);
     ctx.lineTo(CANVAS_W - 22, CANVAS_H / 2);
     ctx.stroke();
     ctx.setLineDash([]);
-  }, [paintColor, decals, selectedDecalId]);
+
+    if (mirrorSymmetry && selectedDecalId) {
+      const sel = decals.find((d) => d.id === selectedDecalId);
+      if (sel && sel.type !== 'stripe' && Math.abs(sel.y) > 0.05) {
+        const mx = CANVAS_W / 2 + sel.x * (CANVAS_W * 0.42);
+        const my = CANVAS_H / 2 - sel.y * (CANVAS_H * 0.36);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(251,191,36,0.65)';
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.arc(mx, my, Math.max(6, 12 * sel.scale), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }, [paintColor, decals, selectedDecalId, mirrorSymmetry]);
 
   const toNormalized = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

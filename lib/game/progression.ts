@@ -1,6 +1,12 @@
 import { RaceEventDef, RaceResultSnapshot, SaveDataV1 } from '@/lib/game/types';
 import { ACHIEVEMENTS } from '@/lib/data/achievements';
 import { VEHICLES } from '@/lib/data/vehicles';
+import {
+  evaluateDailyMedal,
+  getDailyChallenge,
+  getTodayDateKey,
+  updateDailyChallengeState,
+} from '@/lib/game/dailyChallenge';
 
 export interface RaceCompletionInput {
   event: RaceEventDef;
@@ -158,12 +164,27 @@ export function applyRaceResultToSave(save: SaveDataV1, event: RaceEventDef, res
       ? [...save.career.defeatedRivalIds, event.rivalId]
       : save.career.defeatedRivalIds;
 
+  const todayKey = getTodayDateKey();
+  const todayChallenge = getDailyChallenge(todayKey);
+  const nextDaily =
+    todayChallenge.eventId === event.id
+      ? updateDailyChallengeState(
+          save.dailyChallenge,
+          todayKey,
+          event.id,
+          evaluateDailyMedal(todayChallenge, result),
+          result.finishTimeSec,
+          result.driftScore,
+        )
+      : save.dailyChallenge;
+
   return {
     ...save,
     cash: netCash,
     reputation: save.reputation + result.repEarned,
     ownedVehicles: updatedOwned,
     achievements: Array.from(new Set([...save.achievements, ...result.newAchievements])),
+    dailyChallenge: nextDaily,
     career: {
       ...save.career,
       week: nextWeek,

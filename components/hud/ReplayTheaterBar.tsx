@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Circle, Film, Pause, Play, Square, X } from 'lucide-react';
-import { CameraMode, ReplayHudState } from '@/lib/game/types';
+import { Circle, Film, Pause, Play, SkipBack, SkipForward, Square, X } from 'lucide-react';
+import { ReplayCameraPreset, ReplayHudState } from '@/lib/game/types';
 import { formatHudTime, REPLAY_CAMS, REPLAY_SPEEDS } from '@/components/hud/hudUtils';
 
 interface ReplayTheaterBarProps {
@@ -12,7 +12,8 @@ interface ReplayTheaterBarProps {
     playing?: boolean;
     speed?: 0.25 | 0.5 | 1 | 2;
     progress?: number;
-    cameraPreset?: CameraMode;
+    cameraPreset?: ReplayCameraPreset;
+    step?: -1 | 1;
   }) => void;
   onToast?: (msg: string, tone?: 'cyan' | 'amber' | 'emerald' | 'rose') => void;
 }
@@ -128,18 +129,42 @@ export const ReplayTheaterBar = React.memo(function ReplayTheaterBar({
           </button>
         </div>
       </div>
-      <input
-        type="range"
-        min={0}
-        max={1}
-        step={0.002}
-        value={replayState.progress}
-        onChange={(e) => onReplayControl?.({ progress: Number(e.target.value) })}
-        className="w-full nl-range"
-        aria-label="Replay timeline scrubber"
-      />
+      <div className="relative pt-2.5">
+        {replayState.markers && replayState.markers.length > 0 && (
+          <div className="pointer-events-none absolute inset-x-1 top-0 h-2">
+            {replayState.markers.map((m, idx) => (
+              <span
+                key={`${m.kind}-${idx}`}
+                title={m.kind === 'nos' ? 'NOS Burst' : m.kind === 'drift' ? 'Drift' : 'Hard Brake'}
+                className={`absolute top-0.5 -translate-x-1/2 w-1.5 h-1.5 rounded-full ${
+                  m.kind === 'nos' ? 'bg-cyan-400' : m.kind === 'drift' ? 'bg-amber-400' : 'bg-rose-400'
+                }`}
+                style={{ left: `${(m.progress * 100).toFixed(1)}%` }}
+              />
+            ))}
+          </div>
+        )}
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.002}
+          value={replayState.progress}
+          onChange={(e) => onReplayControl?.({ progress: Number(e.target.value) })}
+          className="w-full nl-range"
+          aria-label="Replay timeline scrubber"
+        />
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Previous frame"
+            onClick={() => onReplayControl?.({ step: -1 })}
+            className="p-1.5 rounded bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+          >
+            <SkipBack className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={() => onReplayControl?.({ playing: !replayState.playing })}
@@ -147,6 +172,14 @@ export const ReplayTheaterBar = React.memo(function ReplayTheaterBar({
           >
             {replayState.playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
             {replayState.playing ? 'Pause' : 'Play'}
+          </button>
+          <button
+            type="button"
+            aria-label="Next frame"
+            onClick={() => onReplayControl?.({ step: 1 })}
+            className="p-1.5 rounded bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+          >
+            <SkipForward className="w-3.5 h-3.5" />
           </button>
           {REPLAY_SPEEDS.map((spd) => (
             <button
@@ -163,7 +196,7 @@ export const ReplayTheaterBar = React.memo(function ReplayTheaterBar({
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {REPLAY_CAMS.map((c) => (
             <button
               key={c.id}

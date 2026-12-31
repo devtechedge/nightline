@@ -36,6 +36,7 @@ export class DamageAndFxSystem {
     headlightFlashActive: boolean;
     particles: ParticleSystem;
     decals: DecalSystem;
+    elapsedSec?: number;
   }): void {
     const {
       rig,
@@ -49,24 +50,27 @@ export class DamageAndFxSystem {
       headlightFlashActive,
       particles,
       decals,
+      elapsedSec = 0,
     } = opts;
 
     rig.root.position.set(renderX, renderY, renderZ);
     rig.root.rotation.y = renderHeading;
 
     if (rig.isBike) {
-      rig.bodyGroup.rotation.z = physics.bikeLean ?? 0;
-      rig.bodyGroup.rotation.x = -(physics.wheelieAngle ?? 0);
+      rig.bodyGroup.rotation.z = (physics.bikeLean ?? 0) + (physics.terrainRoll ?? 0) * 0.55;
+      rig.bodyGroup.rotation.x = -(physics.wheelieAngle ?? 0) + (physics.terrainPitch ?? 0) * 0.75;
     } else {
-      rig.bodyGroup.rotation.z = physics.suspensionRoll;
-      rig.bodyGroup.rotation.x = physics.suspensionPitch;
+      rig.bodyGroup.rotation.z = physics.suspensionRoll + (physics.terrainRoll ?? 0);
+      rig.bodyGroup.rotation.x = physics.suspensionPitch + (physics.terrainPitch ?? 0);
     }
 
     for (const w of rig.wheels) w.rotation.x = -physics.wheelSpin;
     for (const fp of rig.frontWheelPivots) fp.rotation.y = physics.steerAngle;
     for (const mat of rig.brakeLightMats) mat.emissiveIntensity = physics.braking ? 5.6 : 1.8;
-    if (rig.brakeRotorMats) {
-      const heat = Math.max(0, Math.min(1, physics.brakeHeat ?? 0));
+    const heat = Math.max(0, Math.min(1, physics.brakeHeat ?? 0));
+    if (rig.setBrakeHeat) {
+      rig.setBrakeHeat(heat);
+    } else if (rig.brakeRotorMats) {
       for (const rm of rig.brakeRotorMats) {
         rm.emissiveIntensity = heat > 0.18 ? (heat - 0.18) * 3.8 : 0;
       }
@@ -83,7 +87,7 @@ export class DamageAndFxSystem {
       if (fl.visible) fl.scale.set(1, 0.85 + this.rng.next() * 0.6, 1);
     }
 
-    rig.setDamageLevel?.(physics.damage);
+    rig.setDamageLevel?.(physics.damage, elapsedSec);
 
     // Update live cockpit dashboard if mounted
     rig.cockpit?.update(physics, spec.handling.redlineRpm);
@@ -154,9 +158,38 @@ export class DamageAndFxSystem {
       }
     }
 
+    // Progressive hood steam / engine smoke when heavily damaged (>35%)
+    if (physics.damage > 0.35 && this.rng.next() < (physics.damage > 0.68 ? 0.52 : 0.24)) {
+      const fx = -Math.sin(renderHeading) * 1.45;
+      const fz = -Math.cos(renderHeading) * 1.45;
+      const darkSmoke = physics.damage > 0.68;
+      particles.spawn(
+        renderX + fx + this.rng.signed() * 0.35,
+        renderY + 0.88,
+        renderZ + fz + this.rng.signed() * 0.35,
+        this.rng.signed() * 0.6,
+        1.6 + this.rng.next() * 1.4,
+        this.rng.signed() * 0.6,
+        darkSmoke ? 0.62 : 0.44,
+        0.75 + this.rng.next() * 0.35,
+        darkSmoke ? 0x334155 : 0xe2e8f0,
+      );
+    }
+
+    // Exhaust backfire pops during aggressive high-RPM shifts
+    if (physics.shiftCooldown > 0.11 && physics.speedKmh > 65 && this.rng.next() < 0.45) {
+      particles.emitBackfire(
+        renderX + bx,
+        renderY + 0.38,
+        renderZ + bz,
+        Math.sin(renderHeading),
+        Math.cos(renderHeading),
+      );
+    }
+
     // Punctured tire rim sparks + heavy landing bottom-out sparks
     if ((physics.tirePunctureTimer ?? 0) > 0 && physics.speedKmh > 30 && this.rng.next() < 0.72) {
-      const side = this.rng.next() > 0.5 ? 0.82 : -0.82;
+      const side = (physics.puncturedSide ?? 1) * 0.82;
       const sx = Math.cos(renderHeading) * side;
       const sz = -Math.sin(renderHeading) * side;
       particles.emitSparks(renderX + sx + bx, renderY + 0.16, renderZ + sz + bz, 2, 0xfbbf24);

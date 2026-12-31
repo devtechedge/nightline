@@ -1,6 +1,7 @@
 import {
   ComputedVehicleStats,
   PerformanceClass,
+  TuningSettings,
   UpgradeLevels,
   UpgradeSlot,
   VehicleCustomization,
@@ -121,6 +122,30 @@ export const DEFAULT_UPGRADES: UpgradeLevels = {
   nitrous: 0,
 };
 
+export const DEFAULT_TUNING: TuningSettings = {
+  finalDrive: 1.0,
+  suspensionStiffness: 1.0,
+  brakeBias: 0.56,
+  tirePressure: 1.0,
+  diffLock: 0.55,
+  downforce: 0.45,
+  nosBurnRate: 1.0,
+};
+
+export function normalizeTuning(raw?: Partial<TuningSettings>): TuningSettings {
+  const clamp = (v: unknown, min: number, max: number, fallback: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
+  return {
+    finalDrive: clamp(raw?.finalDrive, 0.85, 1.18, DEFAULT_TUNING.finalDrive),
+    suspensionStiffness: clamp(raw?.suspensionStiffness, 0.7, 1.4, DEFAULT_TUNING.suspensionStiffness),
+    brakeBias: clamp(raw?.brakeBias, 0.35, 0.75, DEFAULT_TUNING.brakeBias),
+    tirePressure: clamp(raw?.tirePressure, 0.75, 1.25, DEFAULT_TUNING.tirePressure),
+    diffLock: clamp(raw?.diffLock, 0.2, 1.0, DEFAULT_TUNING.diffLock),
+    downforce: clamp(raw?.downforce, 0.0, 1.0, DEFAULT_TUNING.downforce),
+    nosBurnRate: clamp(raw?.nosBurnRate, 0.7, 1.4, DEFAULT_TUNING.nosBurnRate),
+  };
+}
+
 export function createDefaultCustomization(spec: VehicleSpec): VehicleCustomization {
   return {
     bodyKit: 0,
@@ -162,8 +187,10 @@ export function getClassFromRating(rating: number): PerformanceClass {
 export function computeVehicleStats(
   spec: VehicleSpec,
   upgrades: UpgradeLevels,
+  tuningInput?: Partial<TuningSettings>,
 ): ComputedVehicleStats {
   const h = spec.handling;
+  const tune = normalizeTuning(tuningInput);
 
   const engineMult = 1 + upgrades.engine * 0.085;
   const turboMult = 1 + upgrades.turbo * 0.065;
@@ -171,21 +198,39 @@ export function computeVehicleStats(
   const intakeMult = 1 + upgrades.intake * 0.032;
   const exhaustMult = 1 + upgrades.exhaust * 0.03;
 
+  // Final drive trades top speed vs off-the-line torque multiplication
+  const fdTorqueMult = 1 + (tune.finalDrive - 1.0) * 0.75;
+  const fdTopSpeedMult = 1 - (tune.finalDrive - 1.0) * 0.58;
+  // Lower tire pressure improves grip; higher tire pressure promotes drift slip
+  const pressureGripMult = 1 + (1.0 - tune.tirePressure) * 0.22;
+  // Higher wing downforce boosts grip slightly and adds mild aero drag
+  const downforceGripMult = 1 + (tune.downforce - 0.45) * 0.14;
+  const downforceDragMult = 1 + (tune.downforce - 0.45) * 0.18;
+  // NOS burn rate trades punch vs endurance
+  const nosPowerMult = 1 + (tune.nosBurnRate - 1.0) * 0.18;
+  const nosCapMult = 1 - (tune.nosBurnRate - 1.0) * 0.35;
+
   const effectiveMass = Math.max(
     spec.geometry.isBike ? 185 : 950,
     h.mass * (1 - upgrades.exhaust * 0.025 - upgrades.suspension * 0.01),
   );
-  const effectiveTorque = h.peakTorque * engineMult * ecuMult * intakeMult * exhaustMult;
+  const effectiveTorque = h.peakTorque * engineMult * ecuMult * intakeMult * exhaustMult * fdTorqueMult;
   const effectiveTurbo = h.turboBoost * turboMult;
   const effectiveGrip =
-    h.gripLateral * (1 + upgrades.tires * 0.095 + upgrades.suspension * 0.045 + upgrades.differential * 0.035);
+    h.gripLateral *
+    (1 + upgrades.tires * 0.095 + upgrades.suspension * 0.045 + upgrades.differential * 0.035) *
+    pressureGripMult *
+    downforceGripMult;
   const effectiveBrake = h.gripBraking * (1 + upgrades.brakes * 0.13 + upgrades.tires * 0.05);
-  const effectiveDrag = h.aeroDrag * (1 - upgrades.exhaust * 0.012);
+  const effectiveDrag = h.aeroDrag * (1 - upgrades.exhaust * 0.012) * downforceDragMult;
   const topSpeedKmh = Math.round(
-    h.maxSpeedKmh * (1 + upgrades.engine * 0.035 + upgrades.turbo * 0.028 + upgrades.ecu * 0.02 + upgrades.intake * 0.014),
+    h.maxSpeedKmh *
+      (1 + upgrades.engine * 0.035 + upgrades.turbo * 0.028 + upgrades.ecu * 0.02 + upgrades.intake * 0.014) *
+      fdTopSpeedMult *
+      (1 - (tune.downforce - 0.45) * 0.05),
   );
-  const effectiveNitrousPower = h.nitrousPower * (1 + upgrades.nitrous * 0.075);
-  const effectiveNitrousCap = h.nitrousCapacity * (1 + upgrades.nitrous * 0.16);
+  const effectiveNitrousPower = h.nitrousPower * (1 + upgrades.nitrous * 0.075) * nosPowerMult;
+  const effectiveNitrousCap = h.nitrousCapacity * (1 + upgrades.nitrous * 0.16) * nosCapMult;
   const shiftTime = Math.max(0.08, 0.24 - upgrades.gearbox * 0.048);
 
   const powerToWeight = (effectiveTorque * effectiveTurbo) / Math.pow(effectiveMass, 0.28);
@@ -194,7 +239,12 @@ export function computeVehicleStats(
   const brakingScore = Math.min(100, Math.round(effectiveBrake * 54));
   const handlingScore = Math.min(
     100,
-    Math.round(gripScore * 0.55 + (100 - Math.min(60, h.oversteerBias * 80)) * 0.25 + (upgrades.suspension * 6 + upgrades.differential * 5)),
+    Math.round(
+      gripScore * 0.55 +
+        (100 - Math.min(60, h.oversteerBias * 80)) * 0.25 +
+        (upgrades.suspension * 6 + upgrades.differential * 5) +
+        (tune.suspensionStiffness - 1.0) * 14,
+    ),
   );
   const nitrousScore = Math.min(100, Math.round((effectiveNitrousPower - 1) * 110 + (effectiveNitrousCap - 80) * 0.2));
 
@@ -246,8 +296,9 @@ export function computeDynoCurve(
   spec: VehicleSpec,
   upgrades: UpgradeLevels,
   steps = 20,
+  tuningInput?: Partial<TuningSettings>,
 ): { points: DynoPoint[]; peakHp: number; peakTorque: number } {
-  const stats = computeVehicleStats(spec, upgrades);
+  const stats = computeVehicleStats(spec, upgrades, tuningInput);
   const idle = spec.handling.idleRpm;
   const redline = spec.handling.redlineRpm * (1 + upgrades.ecu * 0.025);
   const baseNm = stats.effectiveTorque * 14.2 * stats.effectiveTurbo;

@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { CameraMode, HudSnapshot, PhotoModeState } from '@/lib/game/types';
+import { HudSnapshot, PhotoModeState, ReplayCameraPreset } from '@/lib/game/types';
 import { useGameStore } from '@/lib/state/gameStore';
 import { VirtualTouchInput } from '@/lib/game/input';
 import { MinimapCanvas } from '@/components/hud/MinimapCanvas';
@@ -39,7 +39,8 @@ interface DrivingHudProps {
     playing?: boolean;
     speed?: 0.25 | 0.5 | 1 | 2;
     progress?: number;
-    cameraPreset?: CameraMode;
+    cameraPreset?: ReplayCameraPreset;
+    step?: -1 | 1;
   }) => void;
 }
 

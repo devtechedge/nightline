@@ -39,3 +39,10 @@ export function valueNoise1D(x: number): number {
   const b = hash1D(i + 1) * 2 - 1;
   return a + (b - a) * u;
 }
+
+/** Canonical deterministic PRNG function returning values in [0, 1). */
+export function createSeededRandom(seed: number): () => number {
+  const rng = new SeededRng(seed);
+  return () => rng.next();
+}
+

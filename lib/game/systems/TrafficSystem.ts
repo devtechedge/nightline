@@ -7,6 +7,7 @@ import type { VehiclePhysicsState, WeatherMode } from '@/lib/game/types';
 
 export interface TrafficCar {
   rig: VehicleRig;
+  kind: 'sedan' | 'taxi' | 'van' | 'suv';
   axis: 'x' | 'z';
   laneCoord: number;
   pos: number;
@@ -57,6 +58,7 @@ export function shouldStopForTrafficSignal(
  */
 export class TrafficSystem {
   public readonly cars: TrafficCar[] = [];
+  private readonly parkedRigs: VehicleRig[] = [];
   private readonly scene: THREE.Scene;
 
   constructor(scene: THREE.Scene, count = 26) {
@@ -65,34 +67,62 @@ export class TrafficSystem {
       { color: '#dc2626', accent: '#f8fafc', plate: 'VSP-104', finish: 'gloss' },
       { color: '#f8fafc', accent: '#0ea5e9', plate: 'CAL-882', finish: 'pearlescent' },
       { color: '#2563eb', accent: '#e2e8f0', plate: 'MRD-512', finish: 'metallic' },
-      { color: '#f59e0b', accent: '#0f172a', plate: 'SUN-209', finish: 'metallic' },
+      { color: '#facc15', accent: '#0f172a', plate: 'TAX-209', finish: 'gloss' },
       { color: '#10b981', accent: '#0f172a', plate: 'BAY-441', finish: 'metallic' },
       { color: '#ea580c', accent: '#1e293b', plate: 'APX-773', finish: 'gloss' },
       { color: '#cbd5e1', accent: '#334155', plate: 'GLX-318', finish: 'metallic' },
       { color: '#0f172a', accent: '#f59e0b', plate: 'SLV-990', finish: 'metallic' },
     ];
     const trafficSpecs = [VEHICLES[0], VEHICLES[1], VEHICLES[2], VEHICLES[3], VEHICLES[4], VEHICLES[5]];
+    const kinds: TrafficCar['kind'][] = ['sedan', 'taxi', 'van', 'suv'];
 
     for (let i = 0; i < count; i++) {
+      const kind = i % 5 === 1 ? 'taxi' : i % 7 === 2 ? 'van' : kinds[i % kinds.length];
       const spec = trafficSpecs[i % trafficSpecs.length];
-      const pc = paintConfigs[i % paintConfigs.length];
+      const pc = kind === 'taxi' ? { color: '#facc15', accent: '#0f172a', plate: `TX-${100 + i}`, finish: 'gloss' as const } : paintConfigs[i % paintConfigs.length];
       const custom = createDefaultCustomization(spec);
-      custom.paintColor = pc.color;
+      custom.paintColor = kind === 'van' ? '#e2e8f0' : pc.color;
       custom.paintAccent = pc.accent;
       custom.paintFinish = pc.finish;
       custom.licensePlate = pc.plate;
       custom.neonEnabled = false;
       custom.rims = i % 4;
-      custom.spoiler = i % 3 === 0 ? 2 : 1;
+      custom.spoiler = kind === 'sedan' && i % 3 === 0 ? 1 : 0;
       const rig = buildVehicleMesh(spec, custom);
+
+      // Distinct civilian silhouette add-ons
+      if (kind === 'taxi') {
+        const sign = new THREE.Mesh(
+          new THREE.BoxGeometry(0.66, 0.2, 0.28),
+          new THREE.MeshBasicMaterial({ color: 0xfef08a }),
+        );
+        sign.position.set(0, spec.geometry.height + 0.14, 0);
+        rig.bodyGroup.add(sign);
+      } else if (kind === 'van') {
+        const cargo = new THREE.Mesh(
+          new THREE.BoxGeometry(spec.geometry.width * 0.94, 0.85, spec.geometry.length * 0.62),
+          new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.55, metalness: 0.25 }),
+        );
+        cargo.position.set(0, spec.geometry.height + 0.12, 0.45);
+        rig.bodyGroup.add(cargo);
+      } else if (kind === 'suv') {
+        const rack = new THREE.Mesh(
+          new THREE.BoxGeometry(spec.geometry.width * 0.72, 0.34, spec.geometry.length * 0.48),
+          new THREE.MeshStandardMaterial({ color: pc.color, roughness: 0.35, metalness: 0.55 }),
+        );
+        rack.position.set(0, spec.geometry.height + 0.08, 0.2);
+        rig.bodyGroup.add(rack);
+      }
+
       const axis: 'x' | 'z' = i % 2 === 0 ? 'z' : 'x';
       const line = i < 4 ? 0 : ROAD_GRID_LINES[i % ROAD_GRID_LINES.length];
       const dir: 1 | -1 = i % 4 < 2 ? 1 : -1;
       const pos = i < 4 ? -125 + i * 38 : ((i * 137) % 920) - 460;
-      const baseSpeed = 11.5 + (i % 5) * 2.4;
+      const baseSpeed = kind === 'van' ? 9.5 + (i % 3) * 1.4 : 11.5 + (i % 5) * 2.4;
       this.scene.add(rig.root);
       this.cars.push({
         rig,
+        kind,
         axis,
         laneCoord: line + (dir === 1 ? 5.2 : -5.2),
         pos,
@@ -107,6 +137,31 @@ export class TrafficSystem {
         heading: axis === 'z' ? (dir === 1 ? Math.PI : 0) : dir === 1 ? -Math.PI / 2 : Math.PI / 2,
       });
     }
+
+    // Curbside parked cars along central avenues for lived-in street density
+    const parkedSpots: [number, number, number][] = [
+      [-10.4, -145, 0],
+      [10.4, -195, Math.PI],
+      [-10.4, 85, 0],
+      [10.4, 155, Math.PI],
+      [-145, -10.4, Math.PI / 2],
+      [145, 10.4, -Math.PI / 2],
+    ];
+    for (let p = 0; p < parkedSpots.length; p++) {
+      const [px, pz, ph] = parkedSpots[p];
+      const spec = trafficSpecs[p % trafficSpecs.length];
+      const custom = createDefaultCustomization(spec);
+      const pc = paintConfigs[(p + 3) % paintConfigs.length];
+      custom.paintColor = pc.color;
+      custom.paintAccent = pc.accent;
+      custom.neonEnabled = false;
+      custom.spoiler = 0;
+      const rig = buildVehicleMesh(spec, custom);
+      rig.root.position.set(px, getGroundHeight(px, pz), pz);
+      rig.root.rotation.y = ph;
+      this.scene.add(rig.root);
+      this.parkedRigs.push(rig);
+    }
   }
 
   public applyWeather(weather: WeatherMode): void {
@@ -119,7 +174,13 @@ export class TrafficSystem {
     }
   }
 
-  public update(dt: number, player: VehiclePhysicsState, isDriving: boolean, signalPhase?: number): TrafficUpdateResult {
+  public update(
+    dt: number,
+    player: VehiclePhysicsState,
+    isDriving: boolean,
+    signalPhase?: number,
+    yieldActive = false,
+  ): TrafficUpdateResult {
     let collided = false;
     let impactSpeed = 0;
     let nearMiss = false;
@@ -137,6 +198,23 @@ export class TrafficSystem {
       if (shouldStopForTrafficSignal(tc.axis, tc.pos, tc.dir, signalPhase)) {
         targetSpeed = 0;
         shouldBrake = true;
+      }
+
+      // Car-to-car following distance & braking queues in the same lane
+      for (let j = 0; j < this.cars.length; j++) {
+        if (i === j) continue;
+        const other = this.cars[j];
+        if (other.axis !== tc.axis || other.dir !== tc.dir) continue;
+        if (Math.abs(other.laneCoord - tc.laneCoord) > 2.2) continue;
+        const gap = (other.pos - tc.pos) * tc.dir;
+        if (gap > 0 && gap < 11.5) {
+          targetSpeed = Math.min(targetSpeed, 0);
+          shouldBrake = true;
+          break;
+        } else if (gap > 0 && gap < 21) {
+          targetSpeed = Math.min(targetSpeed, other.currentSpeed * 0.85);
+          if (other.braking) shouldBrake = true;
+        }
       }
 
       // Intersection yielding: softly slow when approaching a crossing occupied by perpendicular traffic
@@ -159,7 +237,7 @@ export class TrafficSystem {
         }
       }
 
-      // Emergency swerve if player approaches fast head-on or close behind
+      // Emergency swerve & siren/horn pull-over yielding
       let targetSwerve = 0;
       if (isDriving) {
         const dx = player.x - tc.x;
@@ -169,6 +247,10 @@ export class TrafficSystem {
           shouldBrake = true;
           const lateral = tc.axis === 'z' ? Math.sign(dx) : Math.sign(dz);
           targetSwerve = -lateral * 1.45;
+        } else if (yieldActive && dist < 44) {
+          targetSpeed = Math.min(targetSpeed, tc.baseSpeed * 0.38);
+          targetSwerve = tc.dir * 1.65;
+          shouldBrake = true;
         }
         if (dist < nearestDist) {
           nearestDist = dist;
@@ -242,5 +324,10 @@ export class TrafficSystem {
       tc.rig.dispose();
     }
     this.cars.length = 0;
+    for (const rig of this.parkedRigs) {
+      this.scene.remove(rig.root);
+      rig.dispose();
+    }
+    this.parkedRigs.length = 0;
   }
 }

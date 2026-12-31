@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { CityBlock } from '@/lib/data/districts';
+import { getGroundHeight, type CityBlock } from '@/lib/data/districts';
 import { populateDistrictBlock, type DistrictBuildContext } from '@/lib/game/world/districts/types';
 
 /** Meridian Coast waterfront district: bright sculpted coastal towers. */
@@ -47,10 +47,11 @@ export function buildMeridianCoastLandmarks(
   const postGeo = new THREE.CylinderGeometry(0.14, 0.18, 4.2, 6);
   const bulbGeo = new THREE.SphereGeometry(0.32, 6, 6);
   for (let z = -280; z <= 240; z += 48) {
+    const gy = getGroundHeight(682, z);
     const post = new THREE.Mesh(postGeo, trunkMat);
-    post.position.set(682, 2.35, z);
+    post.position.set(682, gy + 2.35, z);
     const bulb = new THREE.Mesh(bulbGeo, lampMat);
-    bulb.position.set(682, 4.55, z);
+    bulb.position.set(682, gy + 4.55, z);
     coastGroup.add(post, bulb);
   }
 
@@ -83,17 +84,18 @@ export function buildMeridianCoastLandmarks(
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, palmCount);
   const fronds = new THREE.InstancedMesh(frondGeo, frondMat, palmCount);
   const dummy = new THREE.Object3D();
-  const palmBase: { x: number; z: number; phase: number }[] = [];
+  const palmBase: { x: number; y: number; z: number; phase: number }[] = [];
 
   for (let i = 0; i < palmCount; i++) {
     const px = 678 + (i % 2) * 14;
     const pz = -310 + i * 28;
-    palmBase.push({ x: px, z: pz, phase: i * 0.65 });
-    dummy.position.set(px, 5.2, pz);
+    const py = getGroundHeight(px, pz);
+    palmBase.push({ x: px, y: py, z: pz, phase: i * 0.65 });
+    dummy.position.set(px, py + 5.2, pz);
     dummy.rotation.set(0, i * 0.5, 0.06);
     dummy.updateMatrix();
     trunks.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(px + 0.35, 10.8, pz);
+    dummy.position.set(px + 0.35, py + 10.8, pz);
     dummy.rotation.set(Math.PI, i * 0.5, 0.08);
     dummy.updateMatrix();
     fronds.setMatrixAt(i, dummy.matrix);
@@ -130,7 +132,7 @@ export function buildMeridianCoastLandmarks(
       for (let i = 0; i < palmCount; i++) {
         const pb = palmBase[i];
         const sway = Math.sin(elapsed * 1.3 + pb.phase) * 0.08;
-        dummy.position.set(pb.x + 0.35 + sway * 4, 10.8, pb.z);
+        dummy.position.set(pb.x + 0.35 + sway * 4, pb.y + 10.8, pb.z);
         dummy.rotation.set(Math.PI, pb.phase, sway);
         dummy.updateMatrix();
         fronds.setMatrixAt(i, dummy.matrix);

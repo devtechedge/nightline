@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getGroundHeight } from '@/lib/data/districts';
 import type { ColliderAABB } from '@/lib/game/physics';
 
 export interface HarborHandle {
@@ -27,7 +28,7 @@ export function buildHarborContainers(
     const cx = -600 + (i % 6) * 18;
     const cz = 180 + Math.floor(i / 6) * 12;
     const stacked = (i % 3 === 0 ? 4.2 : 0) + 2.1;
-    dummy.position.set(cx, stacked, cz);
+    dummy.position.set(cx, getGroundHeight(cx, cz) + stacked, cz);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
@@ -68,7 +69,7 @@ export function buildHarborContainers(
 
   craneCoords.forEach(([cx, cz], idx) => {
     const cg = new THREE.Group();
-    cg.position.set(cx, 0, cz);
+    cg.position.set(cx, getGroundHeight(cx, cz), cz);
     for (const lx of [-10, 10]) {
       for (const lz of [-8, 8]) {
         const leg = new THREE.Mesh(legGeo, craneSteelMat);

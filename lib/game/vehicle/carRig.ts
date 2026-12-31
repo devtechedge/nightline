@@ -19,6 +19,7 @@ import {
 } from '@/lib/game/vehicle/shared';
 import { attachPoliceCarEquipment } from '@/lib/game/vehicle/policeRig';
 import { buildCockpitRig } from '@/lib/game/vehicle/cockpitRig';
+import { createVehicleDamageController } from '@/lib/game/vehicle/damageVisuals';
 
 export function buildCarRig(
   spec: VehicleSpec,
@@ -790,8 +791,12 @@ export function buildCarRig(
   root.add(lodSilhouette);
   let activeLod: 0 | 1 | 2 = 0;
 
-  const carBaseRoughness = bodyPaintMat.roughness;
-  const carBaseClearcoat = bodyPaintMat.clearcoat;
+  const damageCtrl = createVehicleDamageController({
+    bodyPaintMat,
+    headlightMats: [drlWhiteMat, projectorMat],
+    brakeRotorMats,
+    glassMat,
+  });
   let carDisposed = false;
   return {
     root,
@@ -815,11 +820,8 @@ export function buildCarRig(
       cabinMesh.visible = !active;
       exteriorCabinTop.visible = !active;
     },
-    setDamageLevel: (damage: number) => {
-      const d = Math.max(0, Math.min(1, damage));
-      bodyPaintMat.roughness = Math.min(0.88, carBaseRoughness + d * 0.42);
-      bodyPaintMat.clearcoat = Math.max(0.1, carBaseClearcoat * (1 - d * 0.78));
-    },
+    setDamageLevel: (damage: number, elapsedSec?: number) => damageCtrl.setDamageLevel(damage, elapsedSec),
+    setBrakeHeat: (heat: number) => damageCtrl.setBrakeHeat(heat),
     setLod: (tier: 0 | 1 | 2) => {
       if (tier === activeLod) return;
       activeLod = tier;

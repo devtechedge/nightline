@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { CityBlock } from '@/lib/data/districts';
+import { getGroundHeight, type CityBlock } from '@/lib/data/districts';
 import { populateDistrictBlock, type DistrictBuildContext } from '@/lib/game/world/districts/types';
 
 /** Vesper Downtown financial district: high-rise glass towers with LED crowns and signage fins. */
@@ -66,14 +66,14 @@ export function buildDowntownLandmarks(
       bg.add(pier);
     }
     bg.add(deck, tube, rail);
-    bg.position.set(bx, 0, bz);
+    bg.position.set(bx, getGroundHeight(bx, bz), bz);
     bg.rotation.y = rot;
     landmarkGroup.add(bg);
   }
 
   // 2. Central reflecting plaza monument off the downtown boulevard
   const plazaGroup = new THREE.Group();
-  plazaGroup.position.set(-54, 0, -296);
+  plazaGroup.position.set(-54, getGroundHeight(-54, -296), -296);
   const poolGeo = new THREE.CylinderGeometry(12, 12.8, 0.6, 24);
   const pool = new THREE.Mesh(poolGeo, plazaWaterMat);
   pool.position.y = 0.25;

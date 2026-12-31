@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ROAD_GRID_LINES, ROAD_WIDTH } from '@/lib/data/districts';
+import { getGroundHeight, ROAD_GRID_LINES, ROAD_WIDTH } from '@/lib/data/districts';
 import { RACE_EVENTS } from '@/lib/data/events';
 import { createBarkTexture, createBillboardTexture, createLeafClusterTexture } from '@/lib/game/textures';
 
@@ -42,8 +42,9 @@ export function buildSharedProps(
   for (const bb of billboardDefs) {
     const tex = createBillboardTexture(bb.t, bb.s, bb.c);
     disposables.push(tex);
+    const gy = getGroundHeight(bb.x, bb.z);
     const boardGroup = new THREE.Group();
-    boardGroup.position.set(bb.x, bb.y, bb.z);
+    boardGroup.position.set(bb.x, gy + bb.y, bb.z);
     boardGroup.rotation.y = bb.rotY;
 
     const frame = new THREE.Mesh(new THREE.BoxGeometry(bb.w + 0.9, bb.h + 0.9, 0.65), gantryMat);
@@ -66,8 +67,11 @@ export function buildSharedProps(
     for (const s of [-1, 1]) {
       const px = isEW ? bb.x : bb.x + s * (bb.w * 0.48);
       const pz = isEW ? bb.z + s * (bb.w * 0.48) : bb.z;
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.95, bb.y + bb.h * 0.5, 0.95), gantryMat);
-      leg.position.set(px, (bb.y + bb.h * 0.5) * 0.5, pz);
+      const legGy = getGroundHeight(px, pz);
+      const topY = gy + bb.y + bb.h * 0.5;
+      const legH = Math.max(4, topY - legGy + 0.8);
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.95, legH, 0.95), gantryMat);
+      leg.position.set(px, legGy + legH * 0.5 - 0.8, pz);
       group.add(leg);
     }
   }
@@ -110,14 +114,15 @@ export function buildSharedProps(
   const foliageShades = [0x8cc278, 0x76b065, 0x9cd184, 0x629957];
   for (let i = 0; i < treeCoords.length; i++) {
     const [tx, tz] = treeCoords[i];
+    const gy = getGroundHeight(tx, tz);
     const scale = 0.88 + rand() * 0.4;
-    dummy.position.set(tx, 0.25, tz);
+    dummy.position.set(tx, gy + 0.25, tz);
     dummy.scale.set(1, 1, 1);
     dummy.rotation.set(0, 0, 0);
     dummy.updateMatrix();
     soilPits.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(tx, 2.7 * scale, tz);
+    dummy.position.set(tx, gy + 2.7 * scale, tz);
     dummy.scale.set(scale, scale, scale);
     dummy.rotation.set((rand() - 0.5) * 0.06, rand() * Math.PI * 2, (rand() - 0.5) * 0.06);
     dummy.updateMatrix();
@@ -125,7 +130,7 @@ export function buildSharedProps(
 
     for (let b = 0; b < 3; b++) {
       const ba = (b / 3) * Math.PI * 2 + rand() * 0.5;
-      dummy.position.set(tx + Math.cos(ba) * 0.72 * scale, 5.2 * scale, tz + Math.sin(ba) * 0.72 * scale);
+      dummy.position.set(tx + Math.cos(ba) * 0.72 * scale, gy + 5.2 * scale, tz + Math.sin(ba) * 0.72 * scale);
       dummy.rotation.set(Math.sin(ba) * 0.58, 0, -Math.cos(ba) * 0.58);
       dummy.scale.set(scale, scale, scale);
       dummy.updateMatrix();
@@ -137,7 +142,7 @@ export function buildSharedProps(
       const isCrown = c < 3;
       const rad = isCrown ? 0.45 * rand() : 1.3 + rand() * 1.15;
       const cy = isCrown ? 7.8 + rand() * 0.8 : 5.4 + rand() * 2.1;
-      dummy.position.set(tx + Math.cos(ang) * rad * scale, cy * scale, tz + Math.sin(ang) * rad * scale);
+      dummy.position.set(tx + Math.cos(ang) * rad * scale, gy + cy * scale, tz + Math.sin(ang) * rad * scale);
       const cs = scale * (0.86 + rand() * 0.36);
       dummy.scale.set(cs, cs, cs);
       dummy.rotation.set(
@@ -212,7 +217,7 @@ export function buildSharedProps(
     beam.position.y = 5.5;
     mg.add(beam);
 
-    mg.position.set(ev.startPos.x, 0, ev.startPos.z);
+    mg.position.set(ev.startPos.x, getGroundHeight(ev.startPos.x, ev.startPos.z), ev.startPos.z);
     group.add(mg);
     eventMarkers.set(ev.id, mg);
   }
@@ -241,18 +246,19 @@ export function buildSharedProps(
   const sigLampsR = new THREE.InstancedMesh(sigLampGeo, sigRedMat, sigPositions.length);
   for (let i = 0; i < sigPositions.length; i++) {
     const [sx, sz, green] = sigPositions[i];
+    const gy = getGroundHeight(sx, sz);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
-    dummy.position.set(sx, 3.4, sz);
+    dummy.position.set(sx, gy + 3.4, sz);
     dummy.updateMatrix();
     sigPoles.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(sx - 2.6, 6.5, sz);
+    dummy.position.set(sx - 2.6, gy + 6.5, sz);
     dummy.updateMatrix();
     sigArms.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(sx - 4.4, 6.1, sz);
+    dummy.position.set(sx - 4.4, gy + 6.1, sz);
     dummy.updateMatrix();
     sigBoxes.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(sx - 4.4, green ? 5.82 : 6.38, sz + 0.18);
+    dummy.position.set(sx - 4.4, gy + (green ? 5.82 : 6.38), sz + 0.18);
     dummy.updateMatrix();
     if (green) {
       sigLampsG.setMatrixAt(i, dummy.matrix);

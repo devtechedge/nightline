@@ -111,6 +111,21 @@ export function deserializeGhostRun(json: string): StoredGhostRun | null {
   }
 }
 
+export async function exportGhostRunJson(eventId: string): Promise<string | null> {
+  const run = await loadGhostRun(eventId);
+  if (!run) return null;
+  return serializeGhostRun(run);
+}
+
+export async function importGhostRunJson(
+  json: string,
+): Promise<{ ok: true; run: StoredGhostRun } | { ok: false; error: string }> {
+  const run = deserializeGhostRun(json);
+  if (!run) return { ok: false, error: 'Invalid ghost JSON payload.' };
+  await saveGhostRun(run);
+  return { ok: true, run };
+}
+
 /**
  * Manages Personal Best ghost recording, IndexedDB persistence, and translucent
  * 3D ghost rig playback for time-trial, drift, and drag events.

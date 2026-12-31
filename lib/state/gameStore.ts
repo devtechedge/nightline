@@ -8,6 +8,7 @@ import {
   SaveDataV1,
   ScreenId,
   TimeOfDay,
+  TuningSettings,
   UpgradeSlot,
   VehicleCustomization,
   VinylDecal,
@@ -22,7 +23,7 @@ import {
   persistSave,
 } from '@/lib/game/storage';
 import { getVehicleSpec } from '@/lib/data/vehicles';
-import { getUpgradeCost } from '@/lib/data/upgrades';
+import { getUpgradeCost, normalizeTuning } from '@/lib/data/upgrades';
 import { applyRaceResultToSave } from '@/lib/game/progression';
 import { getEventById } from '@/lib/data/events';
 
@@ -44,10 +45,12 @@ interface GameStoreState {
   buyVehicle: (vehicleId: string) => boolean;
   upgradeVehicle: (vehicleId: string, slot: UpgradeSlot) => boolean;
   updateCustomization: (vehicleId: string, partial: Partial<VehicleCustomization>) => void;
+  updateTuning: (vehicleId: string, partial: Partial<TuningSettings>) => void;
   addDecal: (vehicleId: string, decal: VinylDecal) => void;
   updateDecal: (vehicleId: string, decalId: string, partial: Partial<VinylDecal>) => void;
   removeDecal: (vehicleId: string, decalId: string) => void;
   reorderDecal: (vehicleId: string, decalId: string, dir: -1 | 1) => void;
+  replaceDecals: (vehicleId: string, decals: VinylDecal[]) => void;
   updateSettings: (partial: Partial<GameSettings>) => void;
   setTimeOfDay: (tod: TimeOfDay) => void;
   setPlayerName: (name: string) => void;
@@ -205,6 +208,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
 
+  updateTuning: (vehicleId, partial) => {
+    updateAndPersist(set, (s) => {
+      const ov = s.ownedVehicles[vehicleId];
+      if (!ov) return s;
+      return {
+        ...s,
+        ownedVehicles: {
+          ...s.ownedVehicles,
+          [vehicleId]: {
+            ...ov,
+            tuning: normalizeTuning({ ...(ov.tuning ?? {}), ...partial }),
+          },
+        },
+      };
+    });
+  },
+
   addDecal: (vehicleId, decal) => {
     updateAndPersist(set, (s) => {
       const ov = s.ownedVehicles[vehicleId];
@@ -281,6 +301,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           [vehicleId]: {
             ...ov,
             customization: { ...ov.customization, decals: list },
+          },
+        },
+      };
+    });
+  },
+
+  replaceDecals: (vehicleId, decals) => {
+    updateAndPersist(set, (s) => {
+      const ov = s.ownedVehicles[vehicleId];
+      if (!ov) return s;
+      return {
+        ...s,
+        ownedVehicles: {
+          ...s.ownedVehicles,
+          [vehicleId]: {
+            ...ov,
+            customization: { ...ov.customization, decals: decals.slice(0, 12) },
           },
         },
       };

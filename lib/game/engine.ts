@@ -7,6 +7,7 @@ import {
   PhotoModeState,
   RaceEventDef,
   RaceResultSnapshot,
+  ReplayCameraPreset,
   SaveDataV1,
   VehicleCustomization,
   VehiclePhysicsState,
@@ -20,7 +21,8 @@ import {
   stepVehiclePhysics,
 } from '@/lib/game/physics';
 import { buildVesperCity, CityBuildResult } from '@/lib/game/cityBuilder';
-import { buildVehicleMesh, clearVehicleTextureCaches, disposeObjectTree, VehicleRig } from '@/lib/game/vehicleMesh';
+import { buildAmbientAircraft, type AmbientTrafficHandle } from '@/lib/game/world/ambientTraffic';
+import { buildVehicleMesh, clearVehicleTextureCaches, VehicleRig } from '@/lib/game/vehicleMesh';
 import { InputManager, VirtualTouchInput } from '@/lib/game/input';
 import { getVehicleSpec } from '@/lib/data/vehicles';
 import { computeVehicleStats, createDefaultCustomization, DEFAULT_UPGRADES } from '@/lib/data/upgrades';
@@ -92,7 +94,7 @@ export class NightlineEngine {
   private city!: CityBuildResult;
   private colliderGrid = new SpatialHashGrid<ColliderAABB>(48);
   private playerRig!: VehicleRig;
-  private overheadJet!: THREE.Group;
+  private ambientAircraft!: AmbientTrafficHandle;
 
   private frameId = 0;
   private isTimeoutFrame = false;
@@ -139,6 +141,7 @@ export class NightlineEngine {
   private radioBannerTimer = 0;
   private hudDensity: HudDensity;
   private headlightFlashTimer = 0;
+  private impactFlashTimer = 0;
   private lastRadioPingSec = 0;
 
   constructor(container: HTMLElement, initialSave: SaveDataV1, callbacks: EngineCallbacks) {
@@ -207,7 +210,7 @@ export class NightlineEngine {
     this.trafficSys.applyWeather(this.save.settings.weather);
     this.particleSys = new ParticleSystem(this.scene, 340, 380);
     this.decalSys = new DecalSystem(this.scene, 420);
-    this.buildOverheadJet();
+    this.ambientAircraft = buildAmbientAircraft(this.scene);
 
     if (!this.rendererSys.isSoftwareGl) {
       this.rendererSys.renderer.compile(this.scene, this.camSys.camera);
@@ -223,21 +226,6 @@ export class NightlineEngine {
 
     this.lastTimeMs = performance.now();
     this.tick();
-  }
-
-  private buildOverheadJet(): void {
-    this.overheadJet = new THREE.Group();
-    const jetMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
-    const fuse = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.2, 16), jetMat);
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(18, 0.28, 3.2), jetMat);
-    const tailWing = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.22, 1.5), jetMat);
-    tailWing.position.z = 6.8;
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.38, 6, 6), new THREE.MeshBasicMaterial({ color: 0xf43f5e }));
-    beacon.position.set(-9, 0.2, 0);
-    this.overheadJet.add(fuse, wing, tailWing, beacon);
-    this.overheadJet.position.set(-200, 138, 460);
-    this.overheadJet.rotation.y = -Math.PI / 2;
-    this.scene.add(this.overheadJet);
   }
 
   public applyWeatherMood(weather: WeatherMode): void {
@@ -385,11 +373,16 @@ export class NightlineEngine {
     this.replaySys.exit();
   }
 
+  public setGarageCameraPreset(preset: 'standard' | 'low' | 'detail'): void {
+    this.camSys.setGarageCameraPreset(preset);
+  }
+
   public setReplayControl(opts: {
     playing?: boolean;
     speed?: 0.25 | 0.5 | 1 | 2;
     progress?: number;
-    cameraPreset?: CameraMode;
+    cameraPreset?: ReplayCameraPreset;
+    step?: -1 | 1;
   }): void {
     this.replaySys.setControl(opts);
   }
@@ -541,13 +534,24 @@ export class NightlineEngine {
     }
 
     this.rendererSys.updateAdaptiveScale(rawDtMs, now);
-    if (this.overheadJet && this.mode !== 'garage') {
-      const jx = ((this.elapsedSec * 58) % 1800) - 900;
-      this.overheadJet.position.set(jx, 138 + Math.sin(this.elapsedSec * 0.4) * 4, 460);
+    if (this.ambientAircraft && this.mode !== 'garage') {
+      this.ambientAircraft.update(this.elapsedSec);
     }
+
+    this.impactFlashTimer = Math.max(0, this.impactFlashTimer - rawDt * 2.8);
 
     if (this.mode === 'garage') {
       this.camSys.updateGarage(dt, this.isDraggingGarage);
+      this.rendererSys.setPostFX({
+        lut: 'none',
+        dofBlur: 0,
+        chromaticAberration: 0,
+        vignette: 0.14,
+        damageDesat: 0,
+        impactFlash: 0,
+        grainAmount: 0.008,
+        timeSec: this.elapsedSec,
+      });
       this.rendererSys.render();
       this.scheduleNextFrame();
       return;
@@ -567,7 +571,17 @@ export class NightlineEngine {
       this.trafficSys.update(dt, this.physics, false, this.city.getSignalPhase?.(this.elapsedSec));
       this.city.updatePedestrians(dt, this.elapsedSec, carX, carZ);
       this.city.updateWorldLife?.(this.elapsedSec, this.save.settings.weather, this.audioDir.getLightningFlash());
-      this.envSys.update(dt, this.elapsedSec, carX, carZ, this.rendererSys.bloomPass);
+      this.envSys.update(dt, this.elapsedSec, carX, carZ, this.rendererSys.bloomPass, false);
+      this.rendererSys.setPostFX({
+        lut: 'none',
+        dofBlur: 0,
+        chromaticAberration: 0,
+        vignette: 0.16,
+        damageDesat: 0,
+        impactFlash: 0,
+        grainAmount: 0.012,
+        timeSec: this.elapsedSec,
+      });
       this.rendererSys.render();
       this.scheduleNextFrame();
       return;
@@ -584,6 +598,16 @@ export class NightlineEngine {
     if (this.photoState.active) {
       if (this.input.poll().photoMode) this.exitPhotoMode();
       this.camSys.updatePhotoMode(this.physics.x, this.physics.y, this.physics.z);
+      this.rendererSys.setPostFX({
+        lut: this.photoState.lut,
+        dofBlur: this.photoState.dofBlur,
+        chromaticAberration: 0.001,
+        vignette: 0.2,
+        damageDesat: 0,
+        impactFlash: 0,
+        grainAmount: this.photoState.lut === 'mono' || this.photoState.lut === 'cinema' ? 0.022 : 0.01,
+        timeSec: this.elapsedSec,
+      });
       this.rendererSys.render();
       this.hudTimer += dt;
       if (this.hudTimer >= 0.1) {
@@ -655,7 +679,7 @@ export class NightlineEngine {
     );
 
     const owned = this.save.ownedVehicles[this.save.selectedVehicleId];
-    const stats = computeVehicleStats(this.activeSpec, owned ? owned.upgrades : DEFAULT_UPGRADES);
+    const stats = computeVehicleStats(this.activeSpec, owned ? owned.upgrades : DEFAULT_UPGRADES, owned?.tuning);
 
     this.accumulator = Math.min(0.15, this.accumulator + simDt);
     const lockCar = this.eventSys.isCarLocked();
@@ -672,13 +696,14 @@ export class NightlineEngine {
         weather: this.save.settings.weather,
         manualTransmission: this.save.settings.manualTransmission,
         assistPreset: this.save.settings.assistPreset ?? 'street',
+        tuning: owned?.tuning,
         colliderGrid: this.colliderGrid,
         disableMovement: lockCar,
         draftFactor,
       });
       if (stepRes.collided && stepRes.impactSpeed > 4.5) {
         this.camSys.addTrauma(Math.min(0.6, stepRes.impactSpeed / 30));
-        this.audioDir.playCollision(stepRes.impactSpeed);
+        this.audioDir.playCollision(stepRes.impactSpeed, 'concrete');
         this.input.triggerRumble(0.35, Math.min(1, stepRes.impactSpeed / 26), 130);
         if (!this.eventSys.activeEvent) this.pursuitDir.addHeat(10);
         this.fxSys.emitCollisionFx(this.particleSys, this.physics.x, this.physics.z, stepRes.impactSpeed);
@@ -686,7 +711,7 @@ export class NightlineEngine {
       if (stepRes.landed && this.physics.lastLandingImpact > 0.35) {
         this.camSys.addTrauma(this.physics.lastLandingImpact * 0.45);
         this.input.triggerRumble(0.25, 0.55, 110);
-        this.audioDir.playCollision(this.physics.lastLandingImpact * 14);
+        this.audioDir.playCollision(this.physics.lastLandingImpact * 14, 'concrete');
       }
       if (stepRes.gearChanged) this.audioDir.playShiftPop();
       this.accumulator -= FIXED_PHYSICS_DT;
@@ -755,20 +780,23 @@ export class NightlineEngine {
     if (polRes.roadblockSmashed && polRes.roadblockBonusCash) {
       this.camSys.addTrauma(0.45);
       this.hitStopTimer = 0.09;
+      this.impactFlashTimer = 0.85;
       this.particleSys.emitDebrisBurst(this.physics.x, 1.2, this.physics.z, 18, 0xf97316);
       this.particleSys.emitSparks(this.physics.x, 0.8, this.physics.z, 12, 0xfbbf24);
-      this.audioDir.playCollision(20);
+      this.audioDir.playCollision(20, 'wood');
       this.showActivityCallout(`ROADBLOCK BREACHED! +$${polRes.roadblockBonusCash.toLocaleString()}`);
       this.callbacks.onWorldActivityBonus?.(polRes.roadblockBonusCash, 'Roadblock Breach');
     }
     if (polRes.spikeHit) {
       this.camSys.addTrauma(0.45);
+      this.impactFlashTimer = 0.65;
       this.input.triggerRumble(0.8, 0.9, 260);
       this.particleSys.emitSparks(this.physics.x, 0.3, this.physics.z, 12, 0xf43f5e);
       this.showActivityCallout('SPIKE STRIP HIT! Tires puncturing');
     }
     if (polRes.rammed) {
       this.camSys.addTrauma(0.35);
+      this.impactFlashTimer = Math.max(this.impactFlashTimer, Math.min(0.9, polRes.ramImpact / 28));
       this.audioDir.playCollision(polRes.ramImpact);
       this.input.triggerRumble(0.5, 0.85, 160);
     }
@@ -791,10 +819,18 @@ export class NightlineEngine {
       }
     }
 
-    const trRes = this.trafficSys.update(simDt, this.physics, true, this.city.getSignalPhase?.(this.elapsedSec));
+    const yieldTraffic = Boolean(input.horn || this.pursuitDir.state.heatLevel >= 1);
+    const trRes = this.trafficSys.update(
+      simDt,
+      this.physics,
+      true,
+      this.city.getSignalPhase?.(this.elapsedSec),
+      yieldTraffic,
+    );
     if (trRes.collided) {
       this.camSys.addTrauma(0.25);
-      this.audioDir.playCollision(trRes.impactSpeed);
+      this.impactFlashTimer = Math.max(this.impactFlashTimer, Math.min(0.75, trRes.impactSpeed / 30));
+      this.audioDir.playCollision(trRes.impactSpeed, 'metal');
       this.input.triggerRumble(0.35, 0.65, 120);
       this.particleSys.emitSparks(this.physics.x, 0.65, this.physics.z, 6, 0xf59e0b);
       if (!this.eventSys.activeEvent) this.pursuitDir.addHeat(14);
@@ -835,12 +871,21 @@ export class NightlineEngine {
       headlightFlashActive: this.headlightFlashTimer > 0,
       particles: this.particleSys,
       decals: this.decalSys,
+      elapsedSec: this.elapsedSec,
     });
     this.pursuitDir.syncVisuals(this.physics.x, this.physics.z, this.fxSys, this.elapsedSec);
     this.eventSys.syncAiVisuals();
-    this.city.updatePedestrians(simDt, this.elapsedSec, renderX, renderZ);
+    const isRainingNow =
+      this.save.settings.weather === 'light-rain' || this.save.settings.weather === 'heavy-rain';
+    this.city.updatePedestrians(simDt, this.elapsedSec, renderX, renderZ, isRainingNow, this.physics.speedKmh);
     this.city.updateTrafficSignals(this.elapsedSec);
-    this.city.updateWorldLife?.(this.elapsedSec, this.save.settings.weather, this.audioDir.getLightningFlash());
+    this.city.updateWorldLife?.(
+      this.elapsedSec,
+      this.save.settings.weather,
+      this.audioDir.getLightningFlash(),
+      this.envSys.sunsetFactor,
+      this.envSys.stormFactor,
+    );
     this.particleSys.update(simDt, this.camSys.camera.quaternion, renderX, renderZ, this.save.settings.weather, true);
     this.camSys.updateDriving(
       dt,
@@ -851,7 +896,14 @@ export class NightlineEngine {
       this.colliderGrid.query(this.physics.x, this.physics.z, 22),
       this.inputRouter.isLookBackHeld(),
     );
-    this.envSys.update(dt, this.elapsedSec, renderX, renderZ, this.rendererSys.bloomPass);
+    this.envSys.update(
+      dt,
+      this.elapsedSec,
+      renderX,
+      renderZ,
+      this.rendererSys.bloomPass,
+      Boolean(this.save.settings.dynamicTimeCycle),
+    );
 
     for (const mg of this.city.eventMarkers.values()) mg.rotation.y += simDt * 0.8;
     const beaconOn = Math.sin(this.elapsedSec * 3.2) > 0.25;
@@ -869,7 +921,9 @@ export class NightlineEngine {
       weather: this.save.settings.weather,
       particles: this.particleSys,
       turboTier: owned?.upgrades.turbo ?? 0,
+      gearboxTier: owned?.upgrades.gearbox ?? 0,
       inCover,
+      inCockpit: this.camSys.mode === 'cockpit' && !this.photoState.active,
     });
 
     if (
@@ -906,6 +960,20 @@ export class NightlineEngine {
     } else if (this.playerRig.cockpit) {
       this.playerRig.cockpit.group.visible = inCockpit;
     }
+    const speedNorm = Math.max(0, Math.min(1, (this.physics.speedKmh - 230) / 140));
+    const caAmount = (this.physics.nitrousActive ? 0.0045 : 0) + speedNorm * 0.0028;
+    const bustedDesat = Math.min(1, Math.max(0, this.pursuitDir.state.bustedProgress)) * 0.9;
+    const damageDesat = Math.max(bustedDesat, Math.max(0, (this.physics.damage - 0.55) / 0.45) * 0.45);
+    this.rendererSys.setPostFX({
+      lut: 'none',
+      dofBlur: 0,
+      chromaticAberration: caAmount,
+      vignette: this.physics.nitrousActive ? 0.28 : 0.14 + speedNorm * 0.08,
+      damageDesat,
+      impactFlash: this.impactFlashTimer,
+      grainAmount: 0.014,
+      timeSec: this.elapsedSec,
+    });
     this.rendererSys.render();
     this.scheduleNextFrame();
   };
@@ -1008,7 +1076,7 @@ export class NightlineEngine {
     this.particleSys?.dispose();
     this.decalSys?.dispose();
     this.playerRig?.dispose();
-    if (this.overheadJet) disposeObjectTree(this.overheadJet);
+    this.ambientAircraft?.dispose();
     this.city?.dispose();
     clearVehicleTextureCaches();
     this.envSys?.dispose();

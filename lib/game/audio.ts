@@ -15,6 +15,7 @@ function makeSaturationCurve(amount = 24): Float32Array<ArrayBuffer> {
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private cockpitFilter: BiquadFilterNode | null = null;
   private engineGain: GainNode | null = null;
   private effectsGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
@@ -29,15 +30,15 @@ export class AudioEngine {
 
   private turboOsc: OscillatorNode | null = null;
   private turboGain: GainNode | null = null;
+  private gearboxOsc: OscillatorNode | null = null;
+  private gearboxGain: GainNode | null = null;
   private tireNoiseGain: GainNode | null = null;
   private tireFilter: BiquadFilterNode | null = null;
   private surfaceNoiseGain: GainNode | null = null;
   private surfaceFilter: BiquadFilterNode | null = null;
   private rainNoiseGain: GainNode | null = null;
 
-  private sirenOsc: OscillatorNode | null = null;
-  private sirenGain: GainNode | null = null;
-  private sirenPanner: PannerNode | null = null;
+  private sirenVoices: Array<{ osc: OscillatorNode; gain: GainNode; panner: PannerNode | null }> = [];
 
   private rotorGain: GainNode | null = null;
   private hornOsc1: OscillatorNode | null = null;
@@ -96,8 +97,14 @@ export class AudioEngine {
       this.effectsGain = this.ctx.createGain();
       this.musicGain = this.ctx.createGain();
 
-      this.engineGain.connect(this.masterGain);
-      this.effectsGain.connect(this.masterGain);
+      this.cockpitFilter = this.ctx.createBiquadFilter();
+      this.cockpitFilter.type = 'lowpass';
+      this.cockpitFilter.frequency.value = 18000;
+      this.cockpitFilter.Q.value = 0.7;
+
+      this.engineGain.connect(this.cockpitFilter);
+      this.effectsGain.connect(this.cockpitFilter);
+      this.cockpitFilter.connect(this.masterGain);
       this.musicGain.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
 
@@ -165,6 +172,15 @@ export class AudioEngine {
       this.turboGain.connect(this.engineGain);
       this.turboOsc.start();
 
+      // Straight-cut gearbox whine scaled by transmission upgrade tier
+      this.gearboxOsc = this.ctx.createOscillator();
+      this.gearboxOsc.type = 'triangle';
+      this.gearboxGain = this.ctx.createGain();
+      this.gearboxGain.gain.value = 0;
+      this.gearboxOsc.connect(this.gearboxGain);
+      this.gearboxGain.connect(this.engineGain);
+      this.gearboxOsc.start();
+
       // Shared white noise buffer for tire squeal, surface grit, rain & chopper rotor
       const sampleRate = this.ctx.sampleRate;
       const buf = this.ctx.createBuffer(1, sampleRate * 2, sampleRate);
@@ -226,25 +242,30 @@ export class AudioEngine {
       this.rotorGain.connect(this.effectsGain);
       rotorSrc.start();
 
-      // 3D Spatialized Police Siren
-      this.sirenOsc = this.ctx.createOscillator();
-      this.sirenOsc.type = 'triangle';
-      this.sirenGain = this.ctx.createGain();
-      this.sirenGain.gain.value = 0;
-      if (this.ctx.createPanner) {
-        this.sirenPanner = this.ctx.createPanner();
-        this.sirenPanner.panningModel = 'equalpower';
-        this.sirenPanner.distanceModel = 'inverse';
-        this.sirenPanner.refDistance = 18;
-        this.sirenPanner.maxDistance = 260;
-        this.sirenOsc.connect(this.sirenGain);
-        this.sirenGain.connect(this.sirenPanner);
-        this.sirenPanner.connect(this.effectsGain);
-      } else {
-        this.sirenOsc.connect(this.sirenGain);
-        this.sirenGain.connect(this.effectsGain);
+      // 3 pooled 3D spatialized Doppler police sirens (wail / yelp / hi-lo)
+      this.sirenVoices = [];
+      for (let i = 0; i < 3; i++) {
+        const osc = this.ctx.createOscillator();
+        osc.type = i === 1 ? 'sawtooth' : 'triangle';
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0;
+        let panner: PannerNode | null = null;
+        if (this.ctx.createPanner) {
+          panner = this.ctx.createPanner();
+          panner.panningModel = 'equalpower';
+          panner.distanceModel = 'inverse';
+          panner.refDistance = 18;
+          panner.maxDistance = 260;
+          osc.connect(gain);
+          gain.connect(panner);
+          panner.connect(this.effectsGain);
+        } else {
+          osc.connect(gain);
+          gain.connect(this.effectsGain);
+        }
+        osc.start();
+        this.sirenVoices.push({ osc, gain, panner });
       }
-      this.sirenOsc.start();
 
       // Dual-tone street car horn
       this.hornOsc1 = this.ctx.createOscillator();
@@ -433,11 +454,14 @@ export class AudioEngine {
     time: number;
     speedKmh?: number;
     surface?: SurfaceType;
-    nearestPoliceOffset?: { dx: number; dz: number } | null;
+    nearestPoliceOffset?: { dx: number; dz: number; archetype?: string } | null;
+    policeOffsets?: Array<{ dx: number; dz: number; archetype?: string }>;
     chopperActive?: boolean;
     hornActive?: boolean;
     turboTier?: number;
+    gearboxTier?: number;
     inCover?: boolean;
+    inCockpit?: boolean;
   }): void {
     if (!this.ctx || !this.unlocked || !this.osc1 || !this.osc2) return;
     if (this.ctx.state === 'suspended' && params.active) {
@@ -451,38 +475,66 @@ export class AudioEngine {
     this.lastMusicEnergy = speedRatio;
     this.lastHeatLevel = params.heatLevel;
 
-    const fBase = params.spec.handling.engineFreqBase;
-    const f = fBase * (0.65 + rpmRatio * 2.55);
-
-    this.osc1.frequency.setTargetAtTime(f, now, 0.035);
-    this.osc2.frequency.setTargetAtTime(f * params.spec.handling.engineHarmonic * 0.5, now, 0.035);
-    if (this.subOsc) this.subOsc.frequency.setTargetAtTime(f * 0.5, now, 0.04);
-    if (this.engFilter) {
-      this.engFilter.frequency.setTargetAtTime(420 + rpmRatio * 1850 + (params.nitrousActive ? 650 : 0), now, 0.05);
+    // Smooth cockpit acoustic low-pass EQ damping
+    if (this.cockpitFilter) {
+      const targetCutoff = params.inCockpit ? 2150 : 18000;
+      this.cockpitFilter.frequency.setTargetAtTime(targetCutoff, now, 0.08);
     }
 
-    if (this.engineGain) {
-      const target = params.active ? this.settings.engineVolume * (0.42 + rpmRatio * 0.58) : 0;
-      this.engineGain.gain.setTargetAtTime(target, now, 0.07);
+    const isEv = Boolean(params.spec.handling.isElectric);
+    if (isEv) {
+      // Electric hyper-GT clean dual-harmonic inverter whine
+      const invFreq = 210 + speedRatio * 1450 + (params.nitrousActive ? 380 : 0);
+      this.osc1.type = 'sine';
+      this.osc2.type = 'triangle';
+      this.osc1.frequency.setTargetAtTime(invFreq, now, 0.03);
+      this.osc2.frequency.setTargetAtTime(invFreq * 1.5, now, 0.03);
+      if (this.subOsc) this.subOsc.frequency.setTargetAtTime(110 + speedRatio * 240, now, 0.04);
+      if (this.engFilter) this.engFilter.frequency.setTargetAtTime(2200 + speedRatio * 3400, now, 0.05);
+      if (this.engineGain) {
+        const target = params.active ? this.settings.engineVolume * (0.14 + speedRatio * 0.42) : 0;
+        this.engineGain.gain.setTargetAtTime(target, now, 0.07);
+      }
+    } else {
+      const fBase = params.spec.handling.engineFreqBase;
+      const f = fBase * (0.65 + rpmRatio * 2.55);
+      this.osc1.frequency.setTargetAtTime(f, now, 0.035);
+      this.osc2.frequency.setTargetAtTime(f * params.spec.handling.engineHarmonic * 0.5, now, 0.035);
+      if (this.subOsc) this.subOsc.frequency.setTargetAtTime(f * 0.5, now, 0.04);
+      if (this.engFilter) {
+        this.engFilter.frequency.setTargetAtTime(420 + rpmRatio * 1850 + (params.nitrousActive ? 650 : 0), now, 0.05);
+      }
+      if (this.engineGain) {
+        const target = params.active ? this.settings.engineVolume * (0.42 + rpmRatio * 0.58) : 0;
+        this.engineGain.gain.setTargetAtTime(target, now, 0.07);
+      }
     }
 
     // Turbo spool + blow-off flutter trigger on sharp lift-off (scaled by turbo upgrade tier)
-    if (this.lastSpool > 0.62 && params.turboSpool < 0.34 && params.active) {
+    if (!isEv && this.lastSpool > 0.62 && params.turboSpool < 0.34 && params.active) {
       this.playTurboFlutter(this.lastSpool, params.turboTier ?? 0);
     }
-    this.lastSpool = params.turboSpool;
+    this.lastSpool = isEv ? 0 : params.turboSpool;
 
     if (this.reverbMixGain) {
-      this.reverbMixGain.gain.setTargetAtTime(params.active && params.inCover ? 0.24 : 0.03, now, 0.22);
+      this.reverbMixGain.gain.setTargetAtTime(params.active && params.inCover ? 0.28 : 0.03, now, 0.2);
     }
 
     if (this.turboOsc && this.turboGain) {
       this.turboOsc.frequency.setTargetAtTime(920 + params.turboSpool * 2650 + (params.nitrousActive ? 800 : 0), now, 0.06);
       this.turboGain.gain.setTargetAtTime(
-        params.active ? params.turboSpool * 0.042 + (params.nitrousActive ? 0.075 : 0) : 0,
+        params.active && !isEv ? params.turboSpool * 0.042 + (params.nitrousActive ? 0.075 : 0) : 0,
         now,
         0.05,
       );
+    }
+
+    // Straight-cut gearbox whine scales with transmission upgrade tier and speed
+    if (this.gearboxOsc && this.gearboxGain) {
+      const gbTier = Math.max(0, Math.min(3, params.gearboxTier ?? 0));
+      const whineGain = params.active && gbTier >= 1 ? (0.008 + gbTier * 0.009) * speedRatio : 0;
+      this.gearboxOsc.frequency.setTargetAtTime(480 + speedRatio * 1850 + gbTier * 140, now, 0.04);
+      this.gearboxGain.gain.setTargetAtTime(whineGain, now, 0.06);
     }
 
     // Tire squeal
@@ -524,22 +576,43 @@ export class AudioEngine {
       this.rotorGain.gain.setTargetAtTime(pulse, now, 0.04);
     }
 
-    // 3D Spatialized Doppler Police Siren
-    if (this.sirenOsc && this.sirenGain) {
-      if (params.active && params.heatLevel >= 1) {
-        const wail = 640 + Math.sin(params.time * 4.6) * 260;
+    // Up to 3 pooled 3D spatialized Doppler police sirens (wail / yelp / hi-lo)
+    const offsets =
+      params.policeOffsets && params.policeOffsets.length > 0
+        ? params.policeOffsets
+        : params.nearestPoliceOffset
+          ? [params.nearestPoliceOffset]
+          : [];
+    for (let i = 0; i < this.sirenVoices.length; i++) {
+      const v = this.sirenVoices[i];
+      const off = offsets[i];
+      if (params.active && params.heatLevel >= 1 && off) {
+        const arch = off.archetype;
+        const rawFreq =
+          arch === 'enforcer'
+            ? 560 + Math.sin(params.time * 13.5 + i) * 320 // rapid yelp
+            : arch === 'phantom'
+              ? Math.sin(params.time * 5.2 + i) > 0
+                ? 880
+                : 620 // hi-lo
+              : 640 + Math.sin(params.time * 4.6 + i * 1.4) * 260; // interceptor wail
         let doppler = 1.0;
-        if (this.sirenPanner && params.nearestPoliceOffset) {
-          const { dx, dz } = params.nearestPoliceOffset;
-          this.sirenPanner.positionX.value = Math.max(-180, Math.min(180, dx));
-          this.sirenPanner.positionZ.value = Math.max(-180, Math.min(180, dz));
-          const dist = Math.hypot(dx, dz);
-          doppler = Math.max(0.88, Math.min(1.12, 1.05 - dist * 0.0008));
+        let atten = 1.0;
+        const dist = Math.hypot(off.dx, off.dz);
+        if (v.panner) {
+          v.panner.positionX.value = Math.max(-180, Math.min(180, off.dx));
+          v.panner.positionZ.value = Math.max(-180, Math.min(180, off.dz));
+          doppler = Math.max(0.86, Math.min(1.14, 1.06 - dist * 0.0008));
         }
-        this.sirenOsc.frequency.setTargetAtTime(wail * doppler, now, 0.06);
-        this.sirenGain.gain.setTargetAtTime(Math.min(0.065, 0.022 + params.heatLevel * 0.0085), now, 0.1);
+        atten = Math.max(0.15, 1 - dist / 240);
+        v.osc.frequency.setTargetAtTime(rawFreq * doppler, now, 0.05);
+        v.gain.gain.setTargetAtTime(
+          Math.min(0.055, (0.018 + params.heatLevel * 0.007) * atten * (i === 0 ? 1 : 0.65)),
+          now,
+          0.1,
+        );
       } else {
-        this.sirenGain.gain.setTargetAtTime(0, now, 0.12);
+        v.gain.gain.setTargetAtTime(0, now, 0.12);
       }
     }
 
@@ -604,21 +677,63 @@ export class AudioEngine {
     osc.stop(now + 0.11);
   }
 
-  public playCollision(intensity: number): void {
+  public playCollision(
+    intensity: number,
+    material: 'metal' | 'concrete' | 'wood' | 'glass' | 'guardrail' = 'metal',
+  ): void {
     if (!this.ctx || !this.effectsGain || this.settings.muted) return;
     const now = this.ctx.currentTime;
+    const power = Math.max(0.15, Math.min(1, intensity / 25));
+
+    // Base impact thump
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
-    osc.type = 'triangle';
-    const power = Math.max(0.15, Math.min(1, intensity / 25));
-    osc.frequency.setValueAtTime(115, now);
-    osc.frequency.exponentialRampToValueAtTime(30, now + 0.2);
-    g.gain.setValueAtTime(0.28 * power, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    if (material === 'concrete') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(92, now);
+      osc.frequency.exponentialRampToValueAtTime(24, now + 0.18);
+      g.gain.setValueAtTime(0.32 * power, now);
+    } else if (material === 'wood') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(260, now);
+      osc.frequency.exponentialRampToValueAtTime(55, now + 0.14);
+      g.gain.setValueAtTime(0.18 * power, now);
+    } else if (material === 'guardrail') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(420, now);
+      osc.frequency.exponentialRampToValueAtTime(160, now + 0.24);
+      g.gain.setValueAtTime(0.19 * power, now);
+    } else if (material === 'glass') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(2150, now);
+      osc.frequency.exponentialRampToValueAtTime(780, now + 0.16);
+      g.gain.setValueAtTime(0.14 * power, now);
+    } else {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(118, now);
+      osc.frequency.exponentialRampToValueAtTime(30, now + 0.2);
+      g.gain.setValueAtTime(0.28 * power, now);
+    }
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
     osc.connect(g);
     g.connect(this.effectsGain);
     osc.start(now);
-    osc.stop(now + 0.24);
+    osc.stop(now + 0.26);
+
+    // Metallic/glass high harmonic ring layer
+    if (material === 'metal' || material === 'guardrail' || material === 'glass') {
+      const overtone = this.ctx.createOscillator();
+      const og = this.ctx.createGain();
+      overtone.type = 'sine';
+      overtone.frequency.setValueAtTime(material === 'glass' ? 3200 : 860, now);
+      overtone.frequency.exponentialRampToValueAtTime(material === 'glass' ? 1400 : 320, now + 0.11);
+      og.gain.setValueAtTime(0.08 * power, now);
+      og.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+      overtone.connect(og);
+      og.connect(this.effectsGain);
+      overtone.start(now);
+      overtone.stop(now + 0.14);
+    }
   }
 
   public playCountdownBeep(isGo = false): void {

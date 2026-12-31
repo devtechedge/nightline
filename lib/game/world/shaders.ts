@@ -1,12 +1,5 @@
 import * as THREE from 'three';
-
-export function createSeededRandom(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
+export { createSeededRandom } from '@/lib/game/rng';
 
 /**
  * Pure traffic signal cycle phase (16s loop):
@@ -25,26 +18,33 @@ export function getTrafficSignalPhase(elapsedSec: number): SignalPhase {
   return 3;
 }
 
+export type SkyDomeUniforms = {
+  [uniform: string]: THREE.IUniform<unknown>;
+  uTime: { value: number };
+  uTop: { value: THREE.Color };
+  uMid: { value: THREE.Color };
+  uHorizon: { value: THREE.Color };
+  uGlow: { value: THREE.Color };
+  uSunColor: { value: THREE.Color };
+  uSunDir: { value: THREE.Vector3 };
+  uDayMix: { value: number };
+  uSunsetFactor: { value: number };
+  uNightFactor: { value: number };
+  uStormFactor: { value: number };
+  uWetness: { value: number };
+  uLightning: { value: number };
+};
+
 export interface SkyDomeHandle {
   mesh: THREE.Mesh;
-  uniforms: {
-    uTop: { value: THREE.Color };
-    uMid: { value: THREE.Color };
-    uHorizon: { value: THREE.Color };
-    uGlow: { value: THREE.Color };
-    uSunColor: { value: THREE.Color };
-    uSunDir: { value: THREE.Vector3 };
-    uDayMix: { value: number };
-    uNightFactor: { value: number };
-    uWetness: { value: number };
-    uLightning: { value: number };
-  };
+  uniforms: SkyDomeUniforms;
   dispose: () => void;
 }
 
 export function buildSkyDome(): SkyDomeHandle {
   const geo = new THREE.SphereGeometry(1750, 32, 20);
-  const uniforms = {
+  const uniforms: SkyDomeUniforms = {
+    uTime: { value: 0.0 },
     uTop: { value: new THREE.Color(0x1f72dc) },
     uMid: { value: new THREE.Color(0x6db5f5) },
     uHorizon: { value: new THREE.Color(0xe3f1fc) },
@@ -52,7 +52,9 @@ export function buildSkyDome(): SkyDomeHandle {
     uSunColor: { value: new THREE.Color(0xfff7dc) },
     uSunDir: { value: new THREE.Vector3(0.45, 0.52, -0.72).normalize() },
     uDayMix: { value: 1.0 },
+    uSunsetFactor: { value: 0.0 },
     uNightFactor: { value: 0.0 },
+    uStormFactor: { value: 0.0 },
     uWetness: { value: 0.0 },
     uLightning: { value: 0.0 },
   };
@@ -69,6 +71,7 @@ export function buildSkyDome(): SkyDomeHandle {
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform float uTime;
       uniform vec3 uTop;
       uniform vec3 uMid;
       uniform vec3 uHorizon;
@@ -76,7 +79,9 @@ export function buildSkyDome(): SkyDomeHandle {
       uniform vec3 uSunColor;
       uniform vec3 uSunDir;
       uniform float uDayMix;
+      uniform float uSunsetFactor;
       uniform float uNightFactor;
+      uniform float uStormFactor;
       uniform float uWetness;
       uniform float uLightning;
       varying vec3 vWorldDir;
@@ -99,7 +104,7 @@ export function buildSkyDome(): SkyDomeHandle {
         float a = 0.5;
         for (int i = 0; i < 4; i++) {
           v += a * vnoise(p);
-          p *= 2.03;
+          p *= 2.04;
           a *= 0.5;
         }
         return v;
@@ -111,30 +116,45 @@ export function buildSkyDome(): SkyDomeHandle {
         vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
         col = mix(col, uTop, smoothstep(0.24, 0.82, h));
 
-        // Sun / moon glow + horizon atmospheric scatter
+        // Sun / moon atmospheric scatter & crisp solar disc
         float sunAmt = max(0.0, dot(dir, normalize(uSunDir)));
-        col += uGlow * exp(-h * 8.0) * (0.28 + 0.35 * uDayMix);
-        col += uSunColor * pow(sunAmt, 12.0) * 0.28 * (0.35 + 0.65 * uDayMix) * (1.0 - uWetness * 0.55);
-        col += uSunColor * smoothstep(0.9965, 0.9992, sunAmt) * (0.2 + 0.95 * uDayMix) * (1.0 - uWetness * 0.7);
-
-        // Soft sunlit cumulus clouds in daytime & sunset
-        if (uDayMix > 0.15 && h > 0.05) {
-          vec2 cuv = dir.xz / (h + 0.22) * 1.65;
-          float n = fbm(cuv + vec2(1.4, -0.7));
-          float clouds = smoothstep(0.51, 0.78, n) * smoothstep(0.05, 0.22, h) * smoothstep(0.98, 0.45, h);
-          vec3 cloudCol = mix(vec3(0.86, 0.91, 0.96), vec3(1.0, 0.99, 0.97), 0.5 + 0.5 * sunAmt);
-          col = mix(col, cloudCol, clouds * 0.76 * uDayMix);
-        }
+        col += uGlow * exp(-h * 7.8) * (0.28 + 0.36 * uDayMix + 0.25 * uSunsetFactor);
+        col += uSunColor * pow(sunAmt, 12.0) * 0.3 * (0.35 + 0.65 * uDayMix) * (1.0 - uWetness * 0.55);
+        col += uSunColor * smoothstep(0.9965, 0.9992, sunAmt) * (0.24 + 0.95 * uDayMix) * (1.0 - uWetness * 0.72);
 
         // High-altitude stars only on clear nights
-        if (uNightFactor > 0.5 && uWetness < 0.5 && h > 0.14) {
+        if (uNightFactor > 0.35 && uWetness < 0.5 && h > 0.12) {
           vec2 uv = floor(dir.xz / (h + 0.25) * 190.0);
           float s = hash(uv);
           if (s > 0.9965) {
-            col += vec3(0.75, 0.85, 1.0) * smoothstep(0.14, 0.42, h) * 0.65 * uNightFactor;
+            float twinkle = 0.78 + 0.22 * sin(uTime * 2.4 + s * 400.0);
+            col += vec3(0.76, 0.86, 1.0) * smoothstep(0.12, 0.42, h) * 0.7 * uNightFactor * twinkle;
           }
         }
-        col += vec3(0.75, 0.85, 1.0) * uLightning * (0.4 + 0.6 * h);
+
+        // Single unified drifting volumetric-feel cloud layer across all weather moods
+        if (h > 0.03) {
+          vec2 cuv = dir.xz / (h + 0.19) * 1.42 + vec2(uTime * 0.008, uTime * 0.003);
+          float c = fbm(cuv + vec2(1.4, -0.7));
+          float density = fbm(cuv * 1.85 - vec2(uTime * 0.004, 0.9));
+          float cloudVal = mix(c, density, 0.35);
+          float cover = smoothstep(0.49 - uStormFactor * 0.24, 0.81 - uStormFactor * 0.12, cloudVal);
+          float horizonFade = smoothstep(0.03, 0.22, h) * smoothstep(1.0, 0.55, h);
+
+          vec3 dayCloud = mix(vec3(0.84, 0.89, 0.96), vec3(1.0, 0.99, 0.96), smoothstep(0.2, 0.85, 0.5 + 0.5 * sunAmt));
+          vec3 sunsetCloud = mix(vec3(0.46, 0.26, 0.44), vec3(1.0, 0.74, 0.48), 0.35 + 0.65 * pow(sunAmt, 2.0));
+          vec3 nightCloud = mix(vec3(0.04, 0.06, 0.11), vec3(0.13, 0.17, 0.28), smoothstep(0.3, 0.85, cloudVal));
+
+          vec3 cloudCol = mix(nightCloud, sunsetCloud, uSunsetFactor);
+          cloudCol = mix(cloudCol, dayCloud, uDayMix);
+          cloudCol *= (1.0 - uStormFactor * 0.35);
+          cloudCol += vec3(0.68, 0.8, 1.0) * uLightning * 0.9;
+
+          float alpha = cover * horizonFade * (0.42 + uDayMix * 0.34 + uStormFactor * 0.36);
+          col = mix(col, cloudCol, clamp(alpha, 0.0, 0.92));
+        }
+
+        col += vec3(0.75, 0.85, 1.0) * uLightning * (0.38 + 0.58 * h);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -150,3 +170,4 @@ export function buildSkyDome(): SkyDomeHandle {
     },
   };
 }
+

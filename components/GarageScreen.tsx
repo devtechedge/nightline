@@ -1,7 +1,19 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, ChevronDown, ChevronUp, Plus, Trash2, ArrowUp, ArrowDown } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  Camera,
+  ChevronDown,
+  ChevronUp,
+  FlipHorizontal2,
+  Plus,
+  Redo2,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
 import { useGameStore } from '@/lib/state/gameStore';
 import { VEHICLES, getVehicleSpec } from '@/lib/data/vehicles';
 import {
@@ -14,11 +26,67 @@ import {
 import { PaintFinish, VehicleCustomization, VinylDecal } from '@/lib/game/types';
 import { DynoCurvePanel } from '@/components/garage/DynoCurvePanel';
 import { LiveryEditorCanvas } from '@/components/garage/LiveryEditorCanvas';
+import { TuningSlidersPanel } from '@/components/garage/TuningSlidersPanel';
 
 interface GarageScreenProps {
   onExit: () => void;
   onPreviewChange: (vehicleId: string, custom: VehicleCustomization) => void;
+  onCameraPreset?: (preset: 'standard' | 'low' | 'detail') => void;
 }
+
+const PRESET_WRAPS: Array<{ id: string; label: string; paint: string; decals: VinylDecal[] }> = [
+  {
+    id: 'two-tone',
+    label: 'Two-Tone',
+    paint: '#0f172a',
+    decals: [
+      { id: 'wrap-tt-1', type: 'stripe', color: '#f8fafc', x: 0, y: 0, scale: 1.15, rotation: 0 },
+      { id: 'wrap-tt-2', type: 'stripe', color: '#22d3ee', x: 0, y: 0.42, scale: 0.25, rotation: 0 },
+      { id: 'wrap-tt-3', type: 'stripe', color: '#22d3ee', x: 0, y: -0.42, scale: 0.25, rotation: 0 },
+    ],
+  },
+  {
+    id: 'touge-banner',
+    label: 'Touge Banner',
+    paint: '#f8fafc',
+    decals: [
+      { id: 'wrap-tg-1', type: 'stripe', color: '#ef4444', x: 0, y: 0, scale: 0.45, rotation: 0 },
+      { id: 'wrap-tg-2', type: 'chevron', color: '#0f172a', x: -0.45, y: 0, scale: 1.25, rotation: 0 },
+      { id: 'wrap-tg-3', type: 'text', color: '#0f172a', x: 0.2, y: 0, scale: 0.95, rotation: 0, text: 'TOUGE' },
+    ],
+  },
+  {
+    id: 'endurance-7',
+    label: 'Endurance #7',
+    paint: '#0ea5e9',
+    decals: [
+      { id: 'wrap-e7-1', type: 'stripe', color: '#f59e0b', x: 0, y: 0, scale: 0.52, rotation: 0 },
+      { id: 'wrap-e7-2', type: 'circle', color: '#f8fafc', x: 0.08, y: 0, scale: 1.1, rotation: 0 },
+      { id: 'wrap-e7-3', type: 'text', color: '#0f172a', x: 0.08, y: 0, scale: 1.35, rotation: 0, text: '07' },
+    ],
+  },
+  {
+    id: 'cyber-grid',
+    label: 'Cyber Grid',
+    paint: '#0f172a',
+    decals: [
+      { id: 'wrap-cg-1', type: 'diamond', color: '#e879f9', x: -0.4, y: 0, scale: 1.2, rotation: 0 },
+      { id: 'wrap-cg-2', type: 'diamond', color: '#22d3ee', x: 0, y: 0, scale: 1.0, rotation: 0 },
+      { id: 'wrap-cg-3', type: 'diamond', color: '#e879f9', x: 0.4, y: 0, scale: 1.2, rotation: 0 },
+    ],
+  },
+  {
+    id: 'police-tribute',
+    label: 'Police Tribute',
+    paint: '#0f172a',
+    decals: [
+      { id: 'wrap-pt-1', type: 'stripe', color: '#f8fafc', x: 0, y: 0, scale: 0.9, rotation: 0 },
+      { id: 'wrap-pt-2', type: 'triangle', color: '#38bdf8', x: -0.35, y: 0.35, scale: 0.85, rotation: 0 },
+      { id: 'wrap-pt-3', type: 'triangle', color: '#ef4444', x: -0.35, y: -0.35, scale: 0.85, rotation: 0 },
+      { id: 'wrap-pt-4', type: 'text', color: '#0f172a', x: 0.12, y: 0, scale: 0.9, rotation: 0, text: 'VPD-9' },
+    ],
+  },
+];
 
 type GarageTab = 'vehicles' | 'visual' | 'vinyl' | 'performance';
 
@@ -28,31 +96,37 @@ const PAINT_SWATCHES = [
   '#e879f9', '#8b5cf6',
 ];
 
-export function GarageScreen({ onExit, onPreviewChange }: GarageScreenProps) {
+export function GarageScreen({ onExit, onPreviewChange, onCameraPreset }: GarageScreenProps) {
   const save = useGameStore((s) => s.save);
   const selectVehicle = useGameStore((s) => s.selectVehicle);
   const buyVehicle = useGameStore((s) => s.buyVehicle);
   const upgradeVehicle = useGameStore((s) => s.upgradeVehicle);
   const updateCustomization = useGameStore((s) => s.updateCustomization);
+  const updateTuning = useGameStore((s) => s.updateTuning);
   const addDecal = useGameStore((s) => s.addDecal);
   const updateDecal = useGameStore((s) => s.updateDecal);
   const removeDecal = useGameStore((s) => s.removeDecal);
   const reorderDecal = useGameStore((s) => s.reorderDecal);
+  const replaceDecals = useGameStore((s) => s.replaceDecals);
 
   const [tab, setTab] = useState<GarageTab>('vehicles');
   const [collapsed, setCollapsed] = useState(false);
   const [inspectId, setInspectId] = useState(save.selectedVehicleId);
   const [selectedDecalId, setSelectedDecalId] = useState<string | null>(null);
+  const [mirrorSymmetry, setMirrorSymmetry] = useState(false);
+  const [camPreset, setCamPreset] = useState<'standard' | 'low' | 'detail'>('standard');
+  const [undoStack, setUndoStack] = useState<VinylDecal[][]>([]);
+  const [redoStack, setRedoStack] = useState<VinylDecal[][]>([]);
 
   const spec = getVehicleSpec(inspectId);
   const owned = save.ownedVehicles[inspectId];
   const stats = useMemo(
-    () => computeVehicleStats(spec, owned ? owned.upgrades : DEFAULT_UPGRADES),
+    () => computeVehicleStats(spec, owned ? owned.upgrades : DEFAULT_UPGRADES, owned?.tuning),
     [spec, owned],
   );
   const stockDyno = useMemo(() => computeDynoCurve(spec, DEFAULT_UPGRADES, 18), [spec]);
   const currentDyno = useMemo(
-    () => computeDynoCurve(spec, owned ? owned.upgrades : DEFAULT_UPGRADES, 18),
+    () => computeDynoCurve(spec, owned ? owned.upgrades : DEFAULT_UPGRADES, 18, owned?.tuning),
     [spec, owned],
   );
 
@@ -91,26 +165,68 @@ export function GarageScreen({ onExit, onPreviewChange }: GarageScreenProps) {
     onPreviewChange(inspectId, next);
   };
 
+  const pushUndo = (current: VinylDecal[]) => {
+    setUndoStack((prev) => [...prev.slice(-14), current.map((d) => ({ ...d }))]);
+    setRedoStack([]);
+  };
+
   const decalSeqRef = React.useRef(1);
   const handleAddDecal = (type: VinylDecal['type']) => {
     if (!owned) return;
+    pushUndo(owned.customization.decals);
     decalSeqRef.current += 1;
     const decal: VinylDecal = {
       id: `dec-${decalSeqRef.current}`,
       type,
       color: type === 'stripe' ? '#f8fafc' : '#22d3ee',
       x: 0,
-      y: 0,
+      y: mirrorSymmetry && type !== 'stripe' ? 0.35 : 0,
       scale: type === 'stripe' ? 0.65 : 0.9,
       rotation: 0,
       text: type === 'text' ? 'VESPER' : undefined,
     };
+    if (mirrorSymmetry && type !== 'stripe' && owned.customization.decals.length <= 10) {
+      decalSeqRef.current += 1;
+      const mirror: VinylDecal = { ...decal, id: `dec-${decalSeqRef.current}`, y: -decal.y };
+      const next = [...owned.customization.decals, decal, mirror];
+      replaceDecals(inspectId, next);
+      setSelectedDecalId(decal.id);
+      onPreviewChange(inspectId, { ...owned.customization, decals: next });
+      return;
+    }
     addDecal(inspectId, decal);
     setSelectedDecalId(decal.id);
     onPreviewChange(inspectId, {
       ...owned.customization,
       decals: [...owned.customization.decals, decal],
     });
+  };
+
+  const handleApplyWrap = (wrap: (typeof PRESET_WRAPS)[number]) => {
+    if (!owned) return;
+    pushUndo(owned.customization.decals);
+    replaceDecals(inspectId, wrap.decals);
+    updateCustomization(inspectId, { paintColor: wrap.paint });
+    setSelectedDecalId(wrap.decals[0]?.id ?? null);
+    onPreviewChange(inspectId, { ...owned.customization, paintColor: wrap.paint, decals: wrap.decals });
+  };
+
+  const handleUndo = () => {
+    if (!owned || undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((s) => [...s.slice(-14), owned.customization.decals.map((d) => ({ ...d }))]);
+    replaceDecals(inspectId, previous);
+    onPreviewChange(inspectId, { ...owned.customization, decals: previous });
+  };
+
+  const handleRedo = () => {
+    if (!owned || redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((s) => s.slice(0, -1));
+    setUndoStack((s) => [...s.slice(-14), owned.customization.decals.map((d) => ({ ...d }))]);
+    replaceDecals(inspectId, next);
+    onPreviewChange(inspectId, { ...owned.customization, decals: next });
   };
 
   const patchDecal = (decalId: string, partial: Partial<VinylDecal>) => {
@@ -142,9 +258,33 @@ export function GarageScreen({ onExit, onPreviewChange }: GarageScreenProps) {
           </div>
         </div>
 
-        <div className="panel-surface rounded px-4 py-2 text-right font-mono-num">
-          <div className="text-sm font-bold text-emerald-300">${save.cash.toLocaleString()}</div>
-          <div className="text-[11px] text-amber-300">{save.reputation} REP</div>
+        <div className="flex flex-col items-end gap-2 pointer-events-auto">
+          <div className="panel-surface rounded px-4 py-2 text-right font-mono-num">
+            <div className="text-sm font-bold text-emerald-300">${save.cash.toLocaleString()}</div>
+            <div className="text-[11px] text-amber-300">{save.reputation} REP</div>
+          </div>
+          {onCameraPreset && (
+            <div className="panel-surface rounded p-1 flex items-center gap-1" aria-label="Showcase camera angles">
+              <Camera className="w-3.5 h-3.5 text-slate-400 mx-1" />
+              {(['standard', 'low', 'detail'] as const).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    setCamPreset(preset);
+                    onCameraPreset(preset);
+                  }}
+                  className={`px-2 py-0.5 rounded text-[10px] capitalize cursor-pointer ${
+                    camPreset === preset
+                      ? 'bg-cyan-400 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -369,6 +509,7 @@ export function GarageScreen({ onExit, onPreviewChange }: GarageScreenProps) {
                   paintColor={owned.customization.paintColor}
                   decals={owned.customization.decals}
                   selectedDecalId={selectedDecalId}
+                  mirrorSymmetry={mirrorSymmetry}
                   onSelectDecal={setSelectedDecalId}
                   onMoveDecal={(id, x, y) => patchDecal(id, { x, y })}
                 />
@@ -380,10 +521,54 @@ export function GarageScreen({ onExit, onPreviewChange }: GarageScreenProps) {
                         key={t}
                         type="button"
                         onClick={() => handleAddDecal(t)}
-                        className="flex items-center gap-1 px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-slate-200 capitalize cursor-pointer"
+                        className="flex items-center gap-1 px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded text-slate-200 capitalize cursor-pointer"
                       >
                         <Plus className="w-3 h-3 text-cyan-400" />
                         {t}
+                      </button>
+                    ))}
+                    <div className="flex items-center gap-1 ml-auto">
+                      <button
+                        type="button"
+                        aria-label="Toggle mirror symmetry"
+                        onClick={() => setMirrorSymmetry((m) => !m)}
+                        className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold cursor-pointer ${
+                          mirrorSymmetry ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <FlipHorizontal2 className="w-3 h-3" />
+                        Mirror
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Undo decal change"
+                        disabled={undoStack.length === 0}
+                        onClick={handleUndo}
+                        className="p-1 rounded bg-slate-800 text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Redo decal change"
+                        disabled={redoStack.length === 0}
+                        onClick={handleRedo}
+                        className="p-1 rounded bg-slate-800 text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer"
+                      >
+                        <Redo2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] text-slate-400 uppercase tracking-wider mr-1">Wraps:</span>
+                    {PRESET_WRAPS.map((wrap) => (
+                      <button
+                        key={wrap.id}
+                        type="button"
+                        onClick={() => handleApplyWrap(wrap)}
+                        className="px-2 py-0.5 rounded text-[10px] bg-slate-900 border border-slate-700 text-cyan-200 hover:border-cyan-400 cursor-pointer"
+                      >
+                        {wrap.label}
                       </button>
                     ))}
                   </div>
@@ -443,53 +628,59 @@ export function GarageScreen({ onExit, onPreviewChange }: GarageScreenProps) {
             )}
 
             {tab === 'performance' && owned && (
-              <div className="flex flex-col lg:flex-row gap-3">
-                <DynoCurvePanel
-                  idleRpm={spec.handling.idleRpm}
-                  redlineRpm={spec.handling.redlineRpm}
-                  stockPoints={stockDyno.points}
-                  currentPoints={currentDyno.points}
-                  stockPeakHp={stockDyno.peakHp}
-                  currentPeakHp={currentDyno.peakHp}
-                  currentPeakTorque={currentDyno.peakTorque}
-                />
-                <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto nl-scroll pr-1">
-                  {UPGRADE_SLOTS.map((u) => {
-                    const lvl = owned.upgrades[u.slot];
-                    const cost = getUpgradeCost(u.slot, lvl);
-                    const maxed = lvl >= 3;
-                    const canAfford = save.cash >= cost;
-                    return (
-                      <div key={u.slot} className="rounded p-2.5 bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-white truncate">{u.label}</div>
-                          <div className="text-[10px] text-slate-400">
-                            {u.tierNames[lvl]} · {u.statFocus}
+              <div className="space-y-2.5">
+                <div className="flex flex-col lg:flex-row gap-3">
+                  <DynoCurvePanel
+                    idleRpm={spec.handling.idleRpm}
+                    redlineRpm={spec.handling.redlineRpm}
+                    stockPoints={stockDyno.points}
+                    currentPoints={currentDyno.points}
+                    stockPeakHp={stockDyno.peakHp}
+                    currentPeakHp={currentDyno.peakHp}
+                    currentPeakTorque={currentDyno.peakTorque}
+                  />
+                  <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto nl-scroll pr-1">
+                    {UPGRADE_SLOTS.map((u) => {
+                      const lvl = owned.upgrades[u.slot];
+                      const cost = getUpgradeCost(u.slot, lvl);
+                      const maxed = lvl >= 3;
+                      const canAfford = save.cash >= cost;
+                      return (
+                        <div key={u.slot} className="rounded p-2.5 bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-white truncate">{u.label}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {u.tierNames[lvl]} · {u.statFocus}
+                            </div>
+                            <div className="flex gap-1 mt-1">
+                              {[1, 2, 3].map((pip) => (
+                                <span key={pip} className={`h-1 w-5 rounded-sm ${pip <= lvl ? 'bg-cyan-400' : 'bg-slate-700'}`} />
+                              ))}
+                            </div>
                           </div>
-                          <div className="flex gap-1 mt-1">
-                            {[1, 2, 3].map((pip) => (
-                              <span key={pip} className={`h-1 w-5 rounded-sm ${pip <= lvl ? 'bg-cyan-400' : 'bg-slate-700'}`} />
-                            ))}
-                          </div>
+                          <button
+                            type="button"
+                            disabled={maxed || !canAfford}
+                            onClick={() => upgradeVehicle(inspectId, u.slot)}
+                            className={`shrink-0 px-2.5 py-1.5 rounded text-[10px] font-semibold font-mono-num cursor-pointer ${
+                              maxed
+                                ? 'bg-emerald-500/20 text-emerald-300 cursor-default'
+                                : canAfford
+                                  ? 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'
+                                  : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                            }`}
+                          >
+                            {maxed ? 'MAX' : `$${cost.toLocaleString()}`}
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          disabled={maxed || !canAfford}
-                          onClick={() => upgradeVehicle(inspectId, u.slot)}
-                          className={`shrink-0 px-2.5 py-1.5 rounded text-[10px] font-semibold font-mono-num cursor-pointer ${
-                            maxed
-                              ? 'bg-emerald-500/20 text-emerald-300 cursor-default'
-                              : canAfford
-                                ? 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'
-                                : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                          }`}
-                        >
-                          {maxed ? 'MAX' : `$${cost.toLocaleString()}`}
-                        </button>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
+                <TuningSlidersPanel
+                  tuning={owned.tuning}
+                  onChange={(partial) => updateTuning(inspectId, partial)}
+                />
               </div>
             )}
 

@@ -1,4 +1,4 @@
-import type { CameraMode, ReplayFrame, ReplayHudState } from '@/lib/game/types';
+import type { ReplayCameraPreset, ReplayFrame, ReplayHudState, ReplayTimelineMarker } from '@/lib/game/types';
 
 function lerpAngle(a: number, b: number, t: number): number {
   let diff = b - a;
@@ -40,7 +40,7 @@ export class ReplayRecorder {
   public playing = false;
   public speed: 0.25 | 0.5 | 1 | 2 = 1;
   public cursor = 0;
-  public cameraPreset: CameraMode = 'replay';
+  public cameraPreset: ReplayCameraPreset = 'replay';
 
   private sampleAccum = 0;
   private readonly maxFrames: number;
@@ -87,14 +87,43 @@ export class ReplayRecorder {
     playing?: boolean;
     speed?: 0.25 | 0.5 | 1 | 2;
     progress?: number;
-    cameraPreset?: CameraMode;
+    cameraPreset?: ReplayCameraPreset;
+    step?: -1 | 1;
   }): void {
     if (typeof opts.playing === 'boolean') this.playing = opts.playing;
     if (opts.speed) this.speed = opts.speed;
     if (typeof opts.progress === 'number' && this.frames.length > 1) {
       this.cursor = Math.max(0, Math.min(this.frames.length - 1, opts.progress * (this.frames.length - 1)));
     }
+    if (opts.step && this.frames.length > 1) {
+      this.playing = false;
+      this.cursor = Math.max(0, Math.min(this.frames.length - 1, Math.round(this.cursor) + opts.step));
+    }
     if (opts.cameraPreset) this.cameraPreset = opts.cameraPreset;
+  }
+
+  public getMarkers(): ReplayTimelineMarker[] {
+    const n = this.frames.length;
+    if (n < 12) return [];
+    const markers: ReplayTimelineMarker[] = [];
+    const minGap = Math.max(18, Math.floor(n / 28));
+    let lastIdx = -minGap;
+    for (let i = 0; i < n; i += 1) {
+      if (i - lastIdx < minGap) continue;
+      const f = this.frames[i];
+      if (f.nitrousActive) {
+        markers.push({ progress: i / (n - 1), kind: 'nos' });
+        lastIdx = i;
+      } else if (Math.abs(f.steer) > 0.36 && f.speedKmh > 65) {
+        markers.push({ progress: i / (n - 1), kind: 'drift' });
+        lastIdx = i;
+      } else if (f.braking && f.speedKmh > 95) {
+        markers.push({ progress: i / (n - 1), kind: 'brake' });
+        lastIdx = i;
+      }
+      if (markers.length >= 24) break;
+    }
+    return markers;
   }
 
   public step(dt: number): ReplayFrame | null {
@@ -121,6 +150,7 @@ export class ReplayRecorder {
       currentSec: this.cursor / 60,
       frameCount: this.frames.length,
       cameraPreset: this.cameraPreset,
+      markers: this.getMarkers(),
     };
   }
 }

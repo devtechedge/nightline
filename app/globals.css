@@ -250,6 +250,8 @@ input[type='range'].nl-range::-moz-range-thumb {
 [data-theme='light'] .panel-surface-strong .text-slate-500 {
   color: #475569;
 }
+[data-theme='light'] .panel-surface .text-cyan-200,
+[data-theme='light'] .panel-surface-strong .text-cyan-200,
 [data-theme='light'] .panel-surface .text-cyan-300,
 [data-theme='light'] .panel-surface-strong .text-cyan-300,
 [data-theme='light'] .panel-surface .text-cyan-400,
@@ -287,9 +289,14 @@ input[type='range'].nl-range::-moz-range-thumb {
   color: #be123c;
 }
 [data-theme='light'] .panel-surface-strong .bg-slate-900,
+[data-theme='light'] .panel-surface-strong .bg-slate-900\/80,
+[data-theme='light'] .panel-surface-strong .bg-slate-900\/75,
 [data-theme='light'] .panel-surface-strong .bg-slate-900\/70,
 [data-theme='light'] .panel-surface-strong .bg-slate-900\/60,
+[data-theme='light'] .panel-surface-strong .bg-slate-900\/50,
 [data-theme='light'] .panel-surface-strong .bg-slate-950,
+[data-theme='light'] .panel-surface-strong .bg-slate-950\/70,
+[data-theme='light'] .panel-surface-strong .bg-slate-950\/50,
 [data-theme='light'] .panel-surface .bg-slate-900,
 [data-theme='light'] .panel-surface .bg-slate-800 {
   background-color: rgba(203, 213, 225, 0.72);

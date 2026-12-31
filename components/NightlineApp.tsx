@@ -355,6 +355,7 @@ export function NightlineApp() {
           <GarageScreen
             onExit={() => setScreen('driving')}
             onPreviewChange={handleGaragePreview}
+            onCameraPreset={(p) => engineRef.current?.setGarageCameraPreset(p)}
           />
         )}
 

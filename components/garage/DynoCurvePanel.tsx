@@ -113,15 +113,23 @@ export const DynoCurvePanel = React.memo(function DynoCurvePanel({
           </g>
         )}
 
-        <text x={padL} y={chartH - 4} fill="#94a3b8" fontSize="9">
+        <text x={padL} y={chartH - 4} fill="currentColor" className="text-slate-400" fontSize="9">
           {Math.round(idleRpm / 1000)}k
         </text>
         {activePt && (
-          <text x={chartW / 2} y={chartH - 4} textAnchor="middle" fill="#e2e8f0" fontSize="9" fontWeight="700">
+          <text
+            x={chartW / 2}
+            y={chartH - 4}
+            textAnchor="middle"
+            fill="currentColor"
+            className="text-slate-200"
+            fontSize="9"
+            fontWeight="700"
+          >
             {activeRpm.toLocaleString()} RPM
           </text>
         )}
-        <text x={chartW - padR} y={chartH - 4} textAnchor="end" fill="#94a3b8" fontSize="9">
+        <text x={chartW - padR} y={chartH - 4} textAnchor="end" fill="currentColor" className="text-slate-400" fontSize="9">
           {(redlineRpm / 1000).toFixed(1)}k RPM
         </text>
       </svg>

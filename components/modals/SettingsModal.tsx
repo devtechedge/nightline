@@ -203,6 +203,14 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             <label className="flex items-center gap-2 cursor-pointer text-slate-200">
               <input
                 type="checkbox"
+                checked={s.dynamicTimeCycle ?? false}
+                onChange={(e) => updateSettings({ dynamicTimeCycle: e.target.checked })}
+              />
+              Dynamic Sun Cycle
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+              <input
+                type="checkbox"
                 checked={s.showDevDiagnostics}
                 onChange={(e) => updateSettings({ showDevDiagnostics: e.target.checked })}
               />

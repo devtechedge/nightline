@@ -2,7 +2,13 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import {
+  CinematicPostShader,
+  lutModeToIndex,
+  type CinematicPostPassParams,
+} from '@/lib/game/shaders/cinematicPostPass';
 import type { QualityProfile } from '@/lib/game/types';
 
 export interface RendererSystemOptions {
@@ -14,14 +20,15 @@ export interface RendererSystemOptions {
 }
 
 /**
- * Manages WebGL2 renderer, EffectComposer HDR bloom pipeline, software GL
- * detection, quality profiles, and adaptive resolution scaling when frame
- * times exceed 16.6ms.
+ * Manages WebGL2 renderer, EffectComposer HDR bloom + cinematic post-FX pipeline,
+ * software GL detection, quality profiles, and adaptive resolution scaling when
+ * frame times exceed 16.6ms.
  */
 export class RendererSystem {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly composer: EffectComposer;
   public readonly bloomPass: UnrealBloomPass;
+  public readonly cinematicPass: ShaderPass;
   public readonly isSoftwareGl: boolean;
   public quality: QualityProfile;
 
@@ -80,14 +87,36 @@ export class RendererSystem {
       0.36,
       1.05,
     );
+    this.cinematicPass = new ShaderPass(CinematicPostShader);
+    const res = this.cinematicPass.uniforms.uResolution?.value as THREE.Vector2 | undefined;
+    res?.set(this.width, this.height);
     this.composer = new EffectComposer(this.renderer);
   }
 
   public initComposer(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
     this.composer.addPass(new RenderPass(scene, camera));
     this.composer.addPass(this.bloomPass);
+    this.composer.addPass(this.cinematicPass);
     this.composer.addPass(new OutputPass());
     this.composer.setSize(this.width, this.height);
+  }
+
+  public setPostFX(params: CinematicPostPassParams): void {
+    const u = this.cinematicPass.uniforms;
+    if (params.lut !== undefined) u.uLutMode.value = lutModeToIndex(params.lut);
+    if (params.dofBlur !== undefined) u.uDofBlur.value = Math.max(0, Math.min(8, params.dofBlur));
+    if (params.chromaticAberration !== undefined) {
+      u.uChromaticAberration.value = Math.max(0, Math.min(0.02, params.chromaticAberration));
+    }
+    if (params.vignette !== undefined) u.uVignette.value = Math.max(0, Math.min(0.65, params.vignette));
+    if (params.damageDesat !== undefined) u.uDamageDesat.value = Math.max(0, Math.min(1, params.damageDesat));
+    if (params.impactFlash !== undefined) u.uImpactFlash.value = Math.max(0, Math.min(1, params.impactFlash));
+    if (params.timeSec !== undefined) u.uTime.value = params.timeSec;
+    if (params.grainAmount !== undefined) {
+      u.uGrainAmount.value = this.quality === 'performance' ? 0 : Math.max(0, Math.min(0.06, params.grainAmount));
+    } else if (this.quality === 'performance') {
+      u.uGrainAmount.value = 0;
+    }
   }
 
   public static detectSoftwareGl(): boolean {
@@ -159,6 +188,8 @@ export class RendererSystem {
       Math.max(1, Math.floor(this.width / (this.isSoftwareGl ? 2 : 1))),
       Math.max(1, Math.floor(this.height / (this.isSoftwareGl ? 2 : 1))),
     );
+    const res = this.cinematicPass.uniforms.uResolution?.value as THREE.Vector2 | undefined;
+    res?.set(this.width, this.height);
   }
 
   public render(): void {

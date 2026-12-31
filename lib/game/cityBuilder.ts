@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getCityBlocks } from '@/lib/data/districts';
+import { getCityBlocks, getGroundHeight } from '@/lib/data/districts';
 import {
   createBuildingFacadeTextures,
   createDayFacadeTextures,
@@ -31,10 +31,18 @@ export interface CityBuildResult {
   waterMesh: THREE.Mesh;
   skyMesh: THREE.Mesh;
   beaconLights: THREE.Mesh[];
+  skyUniforms: import('@/lib/game/world/shaders').SkyDomeUniforms;
   applyTimeOfDay: (weather: WeatherMode) => void;
-  updatePedestrians: (dt: number, elapsed: number, camX?: number, camZ?: number) => void;
+  updatePedestrians: (
+    dt: number,
+    elapsed: number,
+    camX?: number,
+    camZ?: number,
+    isRaining?: boolean,
+    playerSpeedKmh?: number,
+  ) => void;
   updateTrafficSignals: (elapsed: number) => void;
-  updateWorldLife?: (elapsed: number, weather: WeatherMode, lightningFlash?: number) => void;
+  updateWorldLife?: (elapsed: number, weather: WeatherMode, lightningFlash?: number, sunsetFactor?: number, stormFactor?: number) => void;
   getSignalPhase: (elapsed: number) => SignalPhase;
   dispose: () => void;
 }
@@ -244,13 +252,15 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
   swMesh.receiveShadow = true;
   for (let i = 0; i < ctx.sidewalkBlocks.length; i++) {
     const sb = ctx.sidewalkBlocks[i];
-    dummy.position.set(sb.x, 0.12, sb.z);
-    dummy.scale.set(sb.w, 0.28, sb.d);
+    const gy = getGroundHeight(sb.x, sb.z);
+    const swSkirt = gy > 0.1 ? 1.4 : 0;
+    dummy.position.set(sb.x, gy + 0.12 - swSkirt * 0.5, sb.z);
+    dummy.scale.set(sb.w, 0.28 + swSkirt, sb.d);
     dummy.rotation.set(0, 0, 0);
     dummy.updateMatrix();
     swMesh.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(sb.x, 0.08, sb.z);
-    dummy.scale.set(sb.w + 0.7, 0.2, sb.d + 0.7);
+    dummy.position.set(sb.x, gy + 0.08 - swSkirt * 0.5, sb.z);
+    dummy.scale.set(sb.w + 0.7, 0.2 + swSkirt, sb.d + 0.7);
     dummy.updateMatrix();
     curbMesh.setMatrixAt(i, dummy.matrix);
   }
@@ -415,8 +425,12 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       sky.uniforms.uSunDir.value.set(0.46, 0.56, -0.68).normalize();
       sky.uniforms.uDayMix.value = 1.0;
       roads.groundMat.color.setHex(0x727d86);
-      roads.waterMat.color.setHex(0x0c6aa3);
-      roads.waterMat.roughness = 0.2;
+      roads.oceanUniforms.uDeepColor.value.setHex(0x043a66);
+      roads.oceanUniforms.uShallowColor.value.setHex(0x0c7db5);
+      roads.oceanUniforms.uSkyColor.value.setHex(0x88c4f4);
+      roads.oceanUniforms.uSunColor.value.setHex(0xfff4d6);
+      roads.oceanUniforms.uSunDir.value.set(0.46, 0.56, -0.68).normalize();
+      roads.oceanUniforms.uDayMix.value = 1.0;
       roads.seawallMat.color.setHex(0xa8b2be);
       sidewalkMat.color.setHex(0xbec3c7);
       curbMat.color.setHex(0x767e88);
@@ -467,8 +481,12 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       sky.uniforms.uSunDir.value.set(-0.55, 0.16, -0.82).normalize();
       sky.uniforms.uDayMix.value = 0.55;
       roads.groundMat.color.setHex(0x2b2d3c);
-      roads.waterMat.color.setHex(0x1f365c);
-      roads.waterMat.roughness = 0.18;
+      roads.oceanUniforms.uDeepColor.value.setHex(0x0e1d3a);
+      roads.oceanUniforms.uShallowColor.value.setHex(0x3a4968);
+      roads.oceanUniforms.uSkyColor.value.setHex(0xe89b72);
+      roads.oceanUniforms.uSunColor.value.setHex(0xffc978);
+      roads.oceanUniforms.uSunDir.value.set(-0.55, 0.16, -0.82).normalize();
+      roads.oceanUniforms.uDayMix.value = 0.55;
       roads.seawallMat.color.setHex(0x646b7d);
       sidewalkMat.color.setHex(0x9ca3af);
       curbMat.color.setHex(0x6b7280);
@@ -520,8 +538,12 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
       sky.uniforms.uSunDir.value.set(0.4, 0.45, -0.8).normalize();
       sky.uniforms.uDayMix.value = 0.0;
       roads.groundMat.color.setHex(0x060912);
-      roads.waterMat.color.setHex(0x030c18);
-      roads.waterMat.roughness = 0.14;
+      roads.oceanUniforms.uDeepColor.value.setHex(0x020814);
+      roads.oceanUniforms.uShallowColor.value.setHex(0x061f38);
+      roads.oceanUniforms.uSkyColor.value.setHex(0x132240);
+      roads.oceanUniforms.uSunColor.value.setHex(0x93c5fd);
+      roads.oceanUniforms.uSunDir.value.set(0.4, 0.45, -0.8).normalize();
+      roads.oceanUniforms.uDayMix.value = 0.0;
       roads.seawallMat.color.setHex(0x161d29);
       sidewalkMat.color.setHex(0xffffff);
       curbMat.color.setHex(0x333c4a);
@@ -576,18 +598,23 @@ export function buildVesperCity(maxAniso: number): CityBuildResult {
     waterMesh: roads.waterMesh,
     skyMesh: sky.mesh,
     beaconLights,
+    skyUniforms: sky.uniforms,
     applyTimeOfDay,
     updatePedestrians,
     updateTrafficSignals,
-    updateWorldLife: (elapsed: number, weather: WeatherMode, lightningFlash = 0) => {
+    updateWorldLife: (elapsed: number, weather: WeatherMode, lightningFlash = 0, sunsetFactor?: number, stormFactor?: number) => {
       const wet = weather === 'heavy-rain' ? 1.0 : weather === 'light-rain' ? 0.72 : 0.0;
       roads.updateRipples(elapsed, wet);
+      roads.updateOcean(elapsed, wet, lightningFlash);
       harbor.updateCranes(elapsed);
       neonSteam.update(elapsed);
       airportTower.update(elapsed);
       downtownLandmarks.update(elapsed);
       coastLandmarks.update(elapsed);
+      sky.uniforms.uTime.value = elapsed;
       sky.uniforms.uLightning.value = lightningFlash;
+      sky.uniforms.uSunsetFactor.value = sunsetFactor ?? (weather === 'sunset' ? 1 : 0);
+      sky.uniforms.uStormFactor.value = stormFactor ?? (weather === 'heavy-rain' ? 1 : weather === 'light-rain' ? 0.5 : 0);
     },
     getSignalPhase: getTrafficSignalPhase,
     dispose: () => {

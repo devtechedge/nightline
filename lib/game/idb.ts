@@ -89,6 +89,41 @@ export async function loadGhostRun(eventId: string): Promise<StoredGhostRun | nu
   });
 }
 
+export async function listGhostRuns(): Promise<StoredGhostRun[]> {
+  const db = await openDb();
+  if (!db) return Array.from(memoryGhosts.values());
+  return new Promise<StoredGhostRun[]>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_GHOSTS, 'readonly');
+      const req = tx.objectStore(STORE_GHOSTS).getAll();
+      req.onsuccess = () => {
+        const items = Array.isArray(req.result) ? (req.result as StoredGhostRun[]) : [];
+        for (const item of items) memoryGhosts.set(item.eventId, item);
+        resolve(items);
+      };
+      req.onerror = () => resolve(Array.from(memoryGhosts.values()));
+    } catch {
+      resolve(Array.from(memoryGhosts.values()));
+    }
+  });
+}
+
+export async function deleteGhostRun(eventId: string): Promise<void> {
+  memoryGhosts.delete(eventId);
+  const db = await openDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_GHOSTS, 'readwrite');
+      tx.objectStore(STORE_GHOSTS).delete(eventId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 export async function saveReplayClip(clip: StoredReplayClip): Promise<void> {
   memoryReplays.set(clip.id, clip);
   const db = await openDb();

@@ -38,8 +38,11 @@ export class AudioDirector {
     this.engine.setRadioEnabled(enabled);
   }
 
-  public playCollision(intensity: number): void {
-    this.engine.playCollision(intensity);
+  public playCollision(
+    intensity: number,
+    material: 'metal' | 'concrete' | 'wood' | 'glass' | 'guardrail' = 'metal',
+  ): void {
+    this.engine.playCollision(intensity, material);
   }
 
   public playShiftPop(): void {
@@ -81,9 +84,26 @@ export class AudioDirector {
     weather: WeatherMode;
     particles: ParticleSystem;
     turboTier?: number;
+    gearboxTier?: number;
     inCover?: boolean;
+    inCockpit?: boolean;
   }): void {
-    const { dt, simDt, elapsedSec, throttle, horn, spec, physics, police, weather, particles, turboTier, inCover } = opts;
+    const {
+      dt,
+      simDt,
+      elapsedSec,
+      throttle,
+      horn,
+      spec,
+      physics,
+      police,
+      weather,
+      particles,
+      turboTier,
+      gearboxTier,
+      inCover,
+      inCockpit,
+    } = opts;
     if (this.backfireCooldown > 0) this.backfireCooldown -= dt;
 
     // Sharp throttle lift-off at high RPM triggers exhaust crackle + flame burst
@@ -116,18 +136,18 @@ export class AudioDirector {
       this.thunderTimer = 14;
     }
 
-    // Spatialized nearest police cruiser offset for Doppler siren panning
-    let nearestPolOffset: { dx: number; dz: number } | null = null;
-    let bestPolD = Infinity;
-    for (const u of police.units) {
-      const dx = u.x - physics.x;
-      const dz = u.z - physics.z;
-      const d = Math.hypot(dx, dz);
-      if (d < bestPolD) {
-        bestPolD = d;
-        nearestPolOffset = { dx, dz };
-      }
-    }
+    // Spatialized up-to-3 nearest police cruisers for multi-unit Doppler sirens
+    const policeOffsets = police.units
+      .map((u) => ({
+        dx: u.x - physics.x,
+        dz: u.z - physics.z,
+        d: Math.hypot(u.x - physics.x, u.z - physics.z),
+        archetype: u.archetype,
+      }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 3)
+      .map(({ dx, dz, archetype }) => ({ dx, dz, archetype }));
+    const nearestPolOffset = policeOffsets[0] ? { dx: policeOffsets[0].dx, dz: policeOffsets[0].dz } : null;
 
     const rainIntensity = weather === 'heavy-rain' ? 1 : weather === 'light-rain' ? 0.5 : 0;
     this.engine.updateFrame({
@@ -144,10 +164,13 @@ export class AudioDirector {
       speedKmh: physics.speedKmh,
       surface: physics.surface,
       nearestPoliceOffset: nearestPolOffset,
+      policeOffsets,
       chopperActive: police.chopperActive,
       hornActive: horn,
       turboTier,
+      gearboxTier,
       inCover,
+      inCockpit,
     });
   }
 

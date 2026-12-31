@@ -3,6 +3,7 @@ import {
   ComputedVehicleStats,
   DragState,
   InputState,
+  TuningSettings,
   VehiclePhysicsState,
   VehicleSpec,
   WeatherMode,
@@ -75,6 +76,11 @@ export function createInitialPhysicsState(
     brakeHeat: 0,
     lastDriftDir: 0,
     driftTransitions: 0,
+    terrainPitch: 0,
+    terrainRoll: 0,
+    wheelTemps: [0.45, 0.45, 0.45, 0.45],
+    wheelWear: [0, 0, 0, 0],
+    puncturedSide: 0,
   };
 }
 
@@ -160,6 +166,7 @@ export interface PhysicsStepOptions {
   weather: WeatherMode;
   manualTransmission: boolean;
   assistPreset?: AssistPreset;
+  tuning?: Partial<TuningSettings>;
   colliders?: ColliderAABB[];
   colliderGrid?: SpatialHashGrid<ColliderAABB>;
   disableMovement?: boolean;
@@ -179,6 +186,13 @@ export function stepVehiclePhysics(
 ): PhysicsStepResult {
   const { dt, spec, stats, input, weather, manualTransmission, disableMovement } = opts;
   const assist = getAssistTuning(opts.assistPreset ?? 'street');
+  const tune = opts.tuning;
+  const suspStiffTune = tune?.suspensionStiffness ?? 1.0;
+  const brakeBiasTune = tune?.brakeBias ?? 0.56;
+  const tirePressTune = tune?.tirePressure ?? 1.0;
+  const diffLockTune = tune?.diffLock ?? 0.55;
+  const downforceTune = tune?.downforce ?? 0.45;
+  const nosBurnTune = tune?.nosBurnRate ?? 1.0;
   const h = spec.handling;
   const maxGears = h.gearRatios.length;
 
@@ -232,22 +246,40 @@ export function stepVehiclePhysics(
   const absSpeed = Math.hypot(state.vx, state.vz);
   const absFwd = Math.abs(forwardSpeed);
 
-  // Spike strip puncture timer recovery
+  // Spike strip puncture timer recovery + asymmetric pull side
   state.tirePunctureTimer = Math.max(0, (state.tirePunctureTimer ?? 0) - dt);
-  const punctureMult = (state.tirePunctureTimer ?? 0) > 0 ? 0.52 : 1.0;
+  const punctured = (state.tirePunctureTimer ?? 0) > 0;
+  if (punctured && !state.puncturedSide) {
+    state.puncturedSide = Math.abs(Math.sin(state.x * 0.31 + state.z * 0.17)) > 0.5 ? 1 : -1;
+  } else if (!punctured) {
+    state.puncturedSide = 0;
+  }
+  const punctureMult = punctured ? 0.52 : 1.0;
 
   // Slipstream drafting bonus
   const draft = Math.max(0, Math.min(1, opts.draftFactor ?? 0));
   state.drafting = draft;
 
-  // Multi-surface friction, drag, and tire temperature curve (peak grip around 0.65)
+  // Multi-surface friction, drag, downforce, tire wear, and temperature curve (peak grip ~0.65)
   const surf = getSurfaceAt(state.x, state.z, weather);
   state.surface = surf.type;
   const tempPenalty = 1 - Math.abs(state.tireTemp - 0.65) * 0.14;
+  const wearArr = state.wheelWear ?? [0, 0, 0, 0];
+  const avgWear = (wearArr[0] + wearArr[1] + wearArr[2] + wearArr[3]) * 0.25;
+  const wearGripMult = Math.max(0.84, 1 - avgWear * 0.14);
+  const downforceBonus = 1 + downforceTune * Math.min(0.22, (absFwd * absFwd) * 0.000048);
   const damageFactor = 1 - state.damage * 0.22;
   // Physical weight transfer shifts available grip slightly under dive/squat/roll
   const loadTransferPenalty = Math.max(0.86, 1 - Math.abs(state.suspensionRoll) * 0.55 - Math.abs(state.suspensionPitch) * 0.45);
-  const effectiveGrip = stats.effectiveGrip * surf.friction * tempPenalty * punctureMult * loadTransferPenalty * assist.tcsGripScale;
+  const effectiveGrip =
+    stats.effectiveGrip *
+    surf.friction *
+    tempPenalty *
+    wearGripMult *
+    downforceBonus *
+    punctureMult *
+    loadTransferPenalty *
+    assist.tcsGripScale;
 
   // Automatic transmission shifting
   if (!manualTransmission && state.shiftCooldown <= 0) {
@@ -278,7 +310,7 @@ export function stepVehiclePhysics(
   const wantsNitrous = input.nitrous && state.nitrous > 0.02 && input.throttle > 0.1;
   state.nitrousActive = wantsNitrous;
   if (wantsNitrous) {
-    const drainRate = (1 / Math.max(2.6, stats.effectiveNitrousCap / 24)) * dt;
+    const drainRate = (1 / Math.max(2.2, stats.effectiveNitrousCap / 24)) * nosBurnTune * dt;
     state.nitrous = Math.max(0, state.nitrous - drainRate);
   } else {
     // Passive regen scales with drifting, drafting slipstream, and high speed
@@ -390,14 +422,20 @@ export function stepVehiclePhysics(
   const liftOffRotate =
     absFwd > 18 && input.throttle < 0.08 && Math.abs(input.steer) > 0.25 ? 1.14 : 1.0;
   const trailBrakeRotate =
-    state.braking && Math.abs(input.steer) > 0.2 && absFwd > 14 ? 1.16 : 1.0;
-  const driftYawBonus = input.handbrake
-    ? 1.55 * assist.driftAssistScale
-    : isSlipping
-      ? (1.22 + h.oversteerBias * 0.45) * assist.driftAssistScale
+    state.braking && Math.abs(input.steer) > 0.2 && absFwd > 14
+      ? 1.12 + (0.65 - brakeBiasTune) * 0.45
       : 1.0;
+  const diffYawBoost = 0.92 + diffLockTune * 0.22;
+  const driftYawBonus = input.handbrake
+    ? 1.55 * assist.driftAssistScale * diffYawBoost
+    : isSlipping
+      ? (1.22 + h.oversteerBias * 0.45) * assist.driftAssistScale * diffYawBoost
+      : 1.0;
+  const puncturePullYaw =
+    punctured && absFwd > 5 ? (state.puncturedSide ?? 0) * Math.min(0.42, absFwd * 0.016) : 0;
   const targetAngVel =
-    input.steer * yawScale * steerSpeedFactor * driftYawBonus * liftOffRotate * trailBrakeRotate * speedRatioForTurn * directionSign;
+    input.steer * yawScale * steerSpeedFactor * driftYawBonus * liftOffRotate * trailBrakeRotate * speedRatioForTurn * directionSign +
+    puncturePullYaw;
 
   // Decay collision spin torque naturally (higher damping in Arcade mode)
   state.spinTorque = (state.spinTorque ?? 0) * Math.exp(-5.5 * assist.spinDampMult * dt);
@@ -414,23 +452,25 @@ export function stepVehiclePhysics(
   let nextFwd = state.vx * nFwdX + state.vz * nFwdZ + accelFwd * dt;
   let nextLat = state.vx * nRightX + state.vz * nRightZ;
 
-  // Apply lateral grip damping (low during handbrake/drift for expressive sliding & countersteer!)
+  // Apply lateral grip damping (scaled by tire pressure & diff lock tuning)
   const baseLatDamp = effectiveGrip * 7.6;
+  const driftSlipTune = 0.85 + (tirePressTune - 0.75) * 0.65;
   const driftDamp = input.handbrake
-    ? 1.55 / h.driftSlipFactor
+    ? 1.55 / (h.driftSlipFactor * driftSlipTune)
     : isSlipping
-      ? 2.8 / h.driftSlipFactor
+      ? 2.8 / (h.driftSlipFactor * driftSlipTune)
       : baseLatDamp;
 
   // Slight natural kick-out when initiating turn at high speed with handbrake
   if (input.handbrake && Math.abs(input.steer) > 0.25 && absFwd > 10) {
-    nextLat -= input.steer * (3.2 + h.oversteerBias * 4) * dt;
+    nextLat -= input.steer * (3.2 + h.oversteerBias * 4) * (0.85 + diffLockTune * 0.35) * dt;
   }
 
   nextLat *= Math.exp(-Math.max(1.2, driftDamp) * dt);
 
-  // Soft speed cap
-  const topCap = state.nitrousActive ? maxSpeedMs * 1.18 : maxSpeedMs * 1.03;
+  // Soft speed cap (with rim-scrape speed cap while tires are punctured)
+  const rimCap = punctured ? Math.min(maxSpeedMs, 26) : maxSpeedMs;
+  const topCap = state.nitrousActive ? rimCap * 1.18 : rimCap * 1.03;
   nextFwd = Math.max(-20, Math.min(topCap, nextFwd));
 
   state.vx = nFwdX * nextFwd + nRightX * nextLat;
@@ -615,8 +655,51 @@ export function stepVehiclePhysics(
     Math.min(1, (state.brakeHeat ?? 0) + (brakeHeatTarget - (state.brakeHeat ?? 0)) * Math.min(1, dt * brakeHeatRate)),
   );
 
-  // Body roll, pitch scaled by upgraded suspension/handling stiffness, motorcycle counter-lean & wheelie
-  const stiffnessFactor = Math.max(0.62, 1.12 - stats.handlingScore * 0.0048);
+  // 4-corner surface-normal pitch & roll alignment from getGroundHeight(x, z)
+  if (state.grounded) {
+    const hw = spec.geometry.trackWidth * 0.5;
+    const hl = spec.geometry.wheelbase * 0.5;
+    const hFL = getGroundHeight(state.x + nFwdX * hl - nRightX * hw, state.z + nFwdZ * hl - nRightZ * hw);
+    const hFR = getGroundHeight(state.x + nFwdX * hl + nRightX * hw, state.z + nFwdZ * hl + nRightZ * hw);
+    const hRL = getGroundHeight(state.x - nFwdX * hl - nRightX * hw, state.z - nFwdZ * hl - nRightZ * hw);
+    const hRR = getGroundHeight(state.x - nFwdX * hl + nRightX * hw, state.z - nFwdZ * hl + nRightZ * hw);
+    const frontAvg = (hFL + hFR) * 0.5;
+    const rearAvg = (hRL + hRR) * 0.5;
+    const leftAvg = (hFL + hRL) * 0.5;
+    const rightAvg = (hFR + hRR) * 0.5;
+    const targetTerrPitch = Math.max(-0.32, Math.min(0.32, Math.atan2(frontAvg - rearAvg, Math.max(1.0, spec.geometry.wheelbase))));
+    const targetTerrRoll = Math.max(-0.28, Math.min(0.28, Math.atan2(leftAvg - rightAvg, Math.max(0.8, spec.geometry.trackWidth))));
+    state.terrainPitch = (state.terrainPitch ?? 0) + (targetTerrPitch - (state.terrainPitch ?? 0)) * Math.min(1, dt * 10);
+    state.terrainRoll = (state.terrainRoll ?? 0) + (targetTerrRoll - (state.terrainRoll ?? 0)) * Math.min(1, dt * 10);
+  } else {
+    state.terrainPitch = (state.terrainPitch ?? 0) * Math.exp(-3.5 * dt);
+    state.terrainRoll = (state.terrainRoll ?? 0) * Math.exp(-3.5 * dt);
+  }
+
+  // Per-wheel tire heat & progressive wear (outer tires heat faster during slides, rears during drift/burnout)
+  if (!state.wheelTemps) state.wheelTemps = [0.45, 0.45, 0.45, 0.45];
+  if (!state.wheelWear) state.wheelWear = [0, 0, 0, 0];
+  const loadRight = nextLat < 0 ? 1.25 : 0.85;
+  const loadLeft = nextLat > 0 ? 1.25 : 0.85;
+  const heatLoads = [
+    state.braking ? 1.2 * brakeBiasTune : loadLeft,
+    state.braking ? 1.2 * brakeBiasTune : loadRight,
+    (currentlyDrifting || state.burnout ? 1.45 : 0.95) * loadLeft,
+    (currentlyDrifting || state.burnout ? 1.45 : 0.95) * loadRight,
+  ];
+  for (let wi = 0; wi < 4; wi++) {
+    const wtTarget = Math.min(1, state.tireTemp * heatLoads[wi]);
+    state.wheelTemps[wi] += (wtTarget - state.wheelTemps[wi]) * Math.min(1, dt * 1.4);
+    const wearDelta =
+      (currentlyDrifting ? 0.0042 : state.burnout ? 0.0055 : state.braking ? 0.0018 : 0.00025) *
+      heatLoads[wi] *
+      surf.tempRate *
+      dt;
+    state.wheelWear[wi] = Math.min(1, state.wheelWear[wi] + wearDelta);
+  }
+
+  // Body roll, pitch scaled by upgraded suspension + stiffness tuning slider
+  const stiffnessFactor = Math.max(0.55, (1.12 - stats.handlingScore * 0.0048) / Math.max(0.7, suspStiffTune));
   const targetRoll = Math.max(
     -0.145,
     Math.min(0.145, (-nextLat * 0.0115 - input.steer * (state.speedKmh / 240) * 0.065) * stiffnessFactor),

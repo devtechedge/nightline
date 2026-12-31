@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ROAD_GRID_LINES, ROAD_WIDTH } from '@/lib/data/districts';
+import { getGroundHeight, ROAD_GRID_LINES, ROAD_WIDTH } from '@/lib/data/districts';
 import { createContactShadowTexture } from '@/lib/game/textures';
 
 interface PedestrianState {
@@ -11,17 +11,27 @@ interface PedestrianState {
   phase: number;
   minBound: number;
   maxBound: number;
+  scatterX: number;
+  scatterZ: number;
+  scatterCooldown: number;
 }
 
 /**
  * Instanced articulated walking pedestrians along city sidewalks with
- * distance-based matrix culling to keep CPU/GPU overhead minimal.
+ * distance-based matrix culling, rain umbrellas, and near-pass scatter reactions.
  */
 export function buildPedestrians(
   group: THREE.Group,
   rand: () => number,
   disposables: { dispose: () => void }[],
-): (dt: number, elapsed: number, camX?: number, camZ?: number) => void {
+): (
+  dt: number,
+  elapsed: number,
+  camX?: number,
+  camZ?: number,
+  isRaining?: boolean,
+  playerSpeedKmh?: number,
+) => void {
   const peds: PedestrianState[] = [];
   for (const line of [-240, 0, 240]) {
     for (let z = -430; z <= 430; z += 34) {
@@ -38,6 +48,9 @@ export function buildPedestrians(
           phase: rand() * Math.PI * 2,
           minBound: -440,
           maxBound: 440,
+          scatterX: 0,
+          scatterZ: 0,
+          scatterCooldown: 0,
         });
       }
     }
@@ -55,6 +68,9 @@ export function buildPedestrians(
           phase: rand() * Math.PI * 2,
           minBound: -440,
           maxBound: 440,
+          scatterX: 0,
+          scatterZ: 0,
+          scatterCooldown: 0,
         });
       }
     }
@@ -120,7 +136,17 @@ export function buildPedestrians(
     pedLegsL.setColorAt(i, tmpColor);
     pedLegsR.setColorAt(i, tmpColor);
   }
-  const allMeshes = [pedHeads, pedHair, pedTorsos, pedLegsL, pedLegsR, pedArmsL, pedArmsR, pedShadows];
+  const pedUmbrellaGeo = new THREE.ConeGeometry(0.62, 0.28, 8);
+  const pedUmbrellaMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.15 });
+  disposables.push(pedUmbrellaGeo, pedUmbrellaMat);
+  const pedUmbrellas = new THREE.InstancedMesh(pedUmbrellaGeo, pedUmbrellaMat, pedCount);
+  const umbrellaPalette = [0x0ea5e9, 0xf43f5e, 0xf59e0b, 0x10b981, 0x1e293b, 0xe2e8f0];
+  for (let i = 0; i < pedCount; i++) {
+    tmpColor.setHex(umbrellaPalette[(i * 11) % umbrellaPalette.length]);
+    pedUmbrellas.setColorAt(i, tmpColor);
+  }
+  pedUmbrellas.visible = false;
+  const allMeshes = [pedHeads, pedHair, pedTorsos, pedLegsL, pedLegsR, pedArmsL, pedArmsR, pedShadows, pedUmbrellas];
   for (const im of allMeshes) {
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     im.frustumCulled = false;
@@ -129,11 +155,20 @@ export function buildPedestrians(
 
   const pedDummy = new THREE.Object3D();
   const PED_ACTIVE_RADIUS_SQ = 175 * 175;
-  const updatePedestrians = (dt: number, elapsed: number, camX?: number, camZ?: number) => {
+  const updatePedestrians = (
+    dt: number,
+    elapsed: number,
+    camX?: number,
+    camZ?: number,
+    isRaining = false,
+    playerSpeedKmh = 0,
+  ) => {
+    pedUmbrellas.visible = isRaining;
     const cull = typeof camX === 'number' && typeof camZ === 'number';
     let anyUpdated = false;
     for (let i = 0; i < pedCount; i++) {
       const p = peds[i];
+      if (p.scatterCooldown > 0) p.scatterCooldown = Math.max(0, p.scatterCooldown - dt);
       if (dt > 0) {
         if (p.axis === 'z') {
           p.z += p.dir * p.speed * dt;
@@ -157,48 +192,76 @@ export function buildPedestrians(
       const rx = Math.cos(yaw);
       const rz = -Math.sin(yaw);
 
-      const baseY = 0.26;
+      // Scatter/jump-back reaction if player speeds within 6.5m
+      if (cull && dt > 0 && playerSpeedKmh > 55) {
+        const dxp = p.x - camX;
+        const dzp = p.z - camZ;
+        const dSq = dxp * dxp + dzp * dzp;
+        if (dSq < 6.5 * 6.5 && dSq > 0.04) {
+          const d = Math.sqrt(dSq);
+          p.scatterX = (dxp / d) * 1.65;
+          p.scatterZ = (dzp / d) * 1.65;
+          p.scatterCooldown = 1.4;
+        }
+      }
+      if (dt > 0) {
+        const returnRate = 1 - Math.exp(-(p.scatterCooldown > 0 ? 1.5 : 3.2) * dt);
+        p.scatterX = THREE.MathUtils.lerp(p.scatterX, 0, returnRate);
+        p.scatterZ = THREE.MathUtils.lerp(p.scatterZ, 0, returnRate);
+      }
+
+      const px = p.x + p.scatterX;
+      const pz = p.z + p.scatterZ;
+      const baseY = getGroundHeight(px, pz) + 0.26;
       pedDummy.scale.set(1, 1, 1);
 
-      pedDummy.position.set(p.x, baseY + 0.015, p.z);
+      pedDummy.position.set(px, baseY + 0.015, pz);
       pedDummy.rotation.set(-Math.PI / 2, 0, 0);
       pedDummy.updateMatrix();
       pedShadows.setMatrixAt(i, pedDummy.matrix);
 
-      pedDummy.position.set(p.x, baseY + 1.56 + bob, p.z);
+      pedDummy.position.set(px, baseY + 1.56 + bob, pz);
       pedDummy.rotation.set(0, yaw, 0);
       pedDummy.updateMatrix();
       pedHeads.setMatrixAt(i, pedDummy.matrix);
 
-      pedDummy.position.set(p.x, baseY + 1.59 + bob, p.z);
+      pedDummy.position.set(px, baseY + 1.59 + bob, pz);
       pedDummy.updateMatrix();
       pedHair.setMatrixAt(i, pedDummy.matrix);
 
-      pedDummy.position.set(p.x, baseY + 1.12 + bob, p.z);
+      pedDummy.position.set(px, baseY + 1.12 + bob, pz);
       pedDummy.scale.set(1.22, 1.0, 0.85);
       pedDummy.updateMatrix();
       pedTorsos.setMatrixAt(i, pedDummy.matrix);
       pedDummy.scale.set(1, 1, 1);
 
-      pedDummy.position.set(p.x - rx * 0.095, baseY + 0.43, p.z - rz * 0.095);
+      pedDummy.position.set(px - rx * 0.095, baseY + 0.43, pz - rz * 0.095);
       pedDummy.rotation.set(stride, yaw, 0);
       pedDummy.updateMatrix();
       pedLegsL.setMatrixAt(i, pedDummy.matrix);
 
-      pedDummy.position.set(p.x + rx * 0.095, baseY + 0.43, p.z + rz * 0.095);
+      pedDummy.position.set(px + rx * 0.095, baseY + 0.43, pz + rz * 0.095);
       pedDummy.rotation.set(-stride, yaw, 0);
       pedDummy.updateMatrix();
       pedLegsR.setMatrixAt(i, pedDummy.matrix);
 
-      pedDummy.position.set(p.x - rx * 0.245, baseY + 1.09 + bob, p.z - rz * 0.245);
+      pedDummy.position.set(px - rx * 0.245, baseY + 1.09 + bob, pz - rz * 0.245);
       pedDummy.rotation.set(-stride * 0.78, yaw, 0);
       pedDummy.updateMatrix();
       pedArmsL.setMatrixAt(i, pedDummy.matrix);
 
-      pedDummy.position.set(p.x + rx * 0.245, baseY + 1.09 + bob, p.z + rz * 0.245);
+      pedDummy.position.set(px + rx * 0.245, baseY + 1.09 + bob, pz + rz * 0.245);
       pedDummy.rotation.set(stride * 0.78, yaw, 0);
       pedDummy.updateMatrix();
       pedArmsR.setMatrixAt(i, pedDummy.matrix);
+
+      if (isRaining) {
+        pedDummy.position.set(px, baseY + 1.98 + bob, pz);
+        pedDummy.rotation.set(0.08, yaw, 0);
+        pedDummy.scale.set(1, 1, 1);
+        pedDummy.updateMatrix();
+        pedUmbrellas.setMatrixAt(i, pedDummy.matrix);
+      }
     }
     if (anyUpdated) {
       for (const im of allMeshes) im.instanceMatrix.needsUpdate = true;

@@ -85,6 +85,13 @@ export const WindshieldOverlay = React.memo(function WindshieldOverlay({
       const speedNorm = Math.max(0, Math.min(1, curSpeed / 300));
 
       if (showRain) {
+        // Subtle rain condensation mist around windshield perimeter
+        const mistGrad = ctx.createRadialGradient(w * 0.5, h * 0.52, Math.min(w, h) * 0.28, w * 0.5, h * 0.52, Math.max(w, h) * 0.65);
+        mistGrad.addColorStop(0, 'rgba(186, 230, 253, 0)');
+        mistGrad.addColorStop(1, weather === 'heavy-rain' ? 'rgba(148, 197, 232, 0.14)' : 'rgba(148, 197, 232, 0.08)');
+        ctx.fillStyle = mistGrad;
+        ctx.fillRect(0, 0, w, h);
+
         ctx.lineCap = 'round';
         for (let i = 0; i < drops.length; i += 1) {
           const d = drops[i];
@@ -114,6 +121,34 @@ export const WindshieldOverlay = React.memo(function WindshieldOverlay({
             d.x = rng.next();
             d.y = speedNorm > 0.45 ? 0.25 + rng.next() * 0.5 : -0.04;
           }
+        }
+
+        // Animated twin windshield wiper blades during rain in cockpit/hood views
+        const wiperFreq = weather === 'heavy-rain' ? 0.0052 : 0.0028;
+        const sweep = (Math.sin(ts * wiperFreq) + 1) * 0.5;
+        const baseY = h + 18;
+        const bladeLen = Math.min(w * 0.36, h * 0.72);
+        const angle = -Math.PI * 0.08 - sweep * (Math.PI * 0.52);
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        for (const pivotFrac of [0.28, 0.72]) {
+          const px = w * pivotFrac;
+          const tx = px + Math.cos(angle) * bladeLen;
+          const ty = baseY + Math.sin(angle) * bladeLen;
+          ctx.beginPath();
+          ctx.moveTo(px, baseY);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+          // Faint rubber edge highlight
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(px + Math.cos(angle) * bladeLen * 0.28, baseY + Math.sin(angle) * bladeLen * 0.28);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+          ctx.lineWidth = 6;
         }
       }
 

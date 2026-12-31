@@ -1,4 +1,4 @@
-import { CameraMode, PhotoLut, SurfaceType } from '@/lib/game/types';
+import { PhotoLut, ReplayCameraPreset, SurfaceType } from '@/lib/game/types';
 
 export const SURFACE_LABELS: Record<SurfaceType, { label: string; color: string }> = {
   'dry-asphalt': { label: 'DRY', color: 'text-slate-300' },
@@ -20,11 +20,15 @@ export const PHOTO_LUTS: { id: PhotoLut; label: string }[] = [
 
 export const REPLAY_SPEEDS: Array<0.25 | 0.5 | 1 | 2> = [0.25, 0.5, 1, 2];
 
-export const REPLAY_CAMS: Array<{ id: CameraMode; label: string }> = [
+export const REPLAY_CAMS: Array<{ id: ReplayCameraPreset; label: string }> = [
   { id: 'chase', label: 'Chase' },
   { id: 'close-chase', label: 'Close' },
   { id: 'hood', label: 'Hood' },
   { id: 'bumper', label: 'Bumper' },
+  { id: 'cockpit', label: 'Cockpit' },
+  { id: 'trackside', label: 'TV' },
+  { id: 'helicopter', label: 'Heli' },
+  { id: 'orbit', label: 'Orbit' },
 ];
 
 export function formatHudTime(sec: number): string {

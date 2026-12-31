@@ -3,15 +3,31 @@ import { getGroundHeight, ROAD_GRID_LINES, ROAD_WIDTH, WORLD_HALF_SIZE } from '@
 import { createAsphaltTextures } from '@/lib/game/textures';
 import type { ColliderAABB } from '@/lib/game/physics';
 
+export type OceanUniforms = {
+  [uniform: string]: THREE.IUniform<unknown>;
+  uTime: THREE.IUniform<number>;
+  uDeepColor: THREE.IUniform<THREE.Color>;
+  uShallowColor: THREE.IUniform<THREE.Color>;
+  uSkyColor: THREE.IUniform<THREE.Color>;
+  uSunColor: THREE.IUniform<THREE.Color>;
+  uSunDir: THREE.IUniform<THREE.Vector3>;
+  uWetness: THREE.IUniform<number>;
+  uDayMix: THREE.IUniform<number>;
+  uLightning: THREE.IUniform<number>;
+  uWorldHalf: THREE.IUniform<number>;
+};
+
 export interface RoadsHandle {
   groundMat: THREE.MeshStandardMaterial;
-  waterMat: THREE.MeshStandardMaterial;
+  oceanMat: THREE.ShaderMaterial;
+  oceanUniforms: OceanUniforms;
   waterMesh: THREE.Mesh;
   seawallMat: THREE.MeshStandardMaterial;
   nsRoadMat: THREE.MeshStandardMaterial;
   ewRoadMat: THREE.MeshStandardMaterial;
   interMat: THREE.MeshStandardMaterial;
   updateRipples: (elapsedSec: number, wetness: number) => void;
+  updateOcean: (elapsedSec: number, wetness: number, lightningFlash: number) => void;
 }
 
 /**
@@ -90,18 +106,109 @@ export function buildRoadNetwork(
   ground.receiveShadow = true;
   group.add(ground);
 
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: 0x030c18,
-    roughness: 0.14,
-    metalness: 0.88,
-    envMapIntensity: 0.9,
+  const oceanUniforms: OceanUniforms = {
+    uTime: { value: 0 },
+    uDeepColor: { value: new THREE.Color(0x021226) },
+    uShallowColor: { value: new THREE.Color(0x0a5d8f) },
+    uSkyColor: { value: new THREE.Color(0x74b9f6) },
+    uSunColor: { value: new THREE.Color(0xfff4d6) },
+    uSunDir: { value: new THREE.Vector3(0.46, 0.56, -0.68).normalize() },
+    uWetness: { value: 0 },
+    uDayMix: { value: 1 },
+    uLightning: { value: 0 },
+    uWorldHalf: { value: WORLD_HALF_SIZE },
+  };
+  const oceanMat = new THREE.ShaderMaterial({
+    uniforms: oceanUniforms,
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uWetness;
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        float swell = 0.08 + uWetness * 0.24;
+        worldPos.y += sin(worldPos.x * 0.018 + uTime * 0.85) * swell
+                    + cos(worldPos.z * 0.022 + uTime * 0.65) * swell * 0.7;
+        vWorldPos = worldPos.xyz;
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uDeepColor;
+      uniform vec3 uShallowColor;
+      uniform vec3 uSkyColor;
+      uniform vec3 uSunColor;
+      uniform vec3 uSunDir;
+      uniform float uWetness;
+      uniform float uDayMix;
+      uniform float uLightning;
+      uniform float uWorldHalf;
+      varying vec3 vWorldPos;
+
+      float waveHeight(vec2 p, float t, float storm) {
+        float w1 = sin(p.x * 0.055 + p.y * 0.028 + t * (1.1 + storm * 0.6)) * 0.45;
+        float w2 = sin(p.x * -0.038 + p.y * 0.072 + t * (1.45 + storm * 0.8)) * 0.30;
+        float w3 = sin(p.x * 0.14 - p.y * 0.11 + t * (2.2 + storm * 1.1)) * 0.14;
+        float w4 = cos(p.x * 0.27 + p.y * 0.23 - t * 2.8) * (0.06 + storm * 0.06);
+        return (w1 + w2 + w3 + w4) * (0.75 + storm * 0.85);
+      }
+
+      void main() {
+        vec2 wp = vWorldPos.xz;
+        float eps = 0.9;
+        float hL = waveHeight(wp - vec2(eps, 0.0), uTime, uWetness);
+        float hR = waveHeight(wp + vec2(eps, 0.0), uTime, uWetness);
+        float hD = waveHeight(wp - vec2(0.0, eps), uTime, uWetness);
+        float hU = waveHeight(wp + vec2(0.0, eps), uTime, uWetness);
+        vec3 N = normalize(vec3((hL - hR) * 0.42, 1.0, (hD - hU) * 0.42));
+
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.6);
+        fresnel = clamp(fresnel * 0.85 + 0.08, 0.0, 0.92);
+
+        // Distance from city seawall perimeter for coastal shallows & foam
+        float edgeDist = max(abs(wp.x), abs(wp.y)) - uWorldHalf;
+        float coastMask = 1.0 - smoothstep(0.0, 58.0, max(0.0, edgeDist));
+        vec3 waterCol = mix(uDeepColor, uShallowColor, coastMask * 0.65);
+
+        // Fresnel sky reflection + subtle harbor city-glow at night
+        vec3 reflCol = mix(uSkyColor, vec3(0.08, 0.22, 0.38), uWetness * 0.45);
+        float cityGlow = (1.0 - uDayMix) * exp(-max(0.0, edgeDist) * 0.008) * 0.32;
+        reflCol += vec3(0.28, 0.46, 0.72) * cityGlow;
+        vec3 col = mix(waterCol, reflCol, fresnel);
+
+        // Sun / Moon specular shimmer
+        vec3 H = normalize(uSunDir + V);
+        float specTight = pow(max(dot(N, H), 0.0), 140.0) * (1.25 + uDayMix * 0.8);
+        float specBroad = pow(max(dot(N, H), 0.0), 22.0) * 0.22;
+        col += uSunColor * (specTight + specBroad);
+
+        // Animated shoreline foam hugging the seawall perimeter
+        float foamBand = (1.0 - smoothstep(0.0, 14.0, abs(edgeDist - 2.5)));
+        float foamWave = sin(edgeDist * 0.55 - uTime * 2.2 + sin(wp.x * 0.08 + wp.y * 0.08) * 2.0);
+        float foam = foamBand * smoothstep(0.15, 0.85, foamWave + uWetness * 0.35 + 0.25);
+        vec3 foamColor = mix(vec3(0.45, 0.58, 0.72), vec3(0.88, 0.94, 0.98), uDayMix * 0.75 + 0.25);
+        col = mix(col, foamColor, clamp(foam * 0.65, 0.0, 0.78));
+
+        // Lightning flash sheen across wet bay waves
+        col += vec3(0.55, 0.72, 0.98) * uLightning * (0.2 + fresnel * 0.45);
+
+        // Gentle atmospheric fade toward distant horizon
+        float dist = length(cameraPosition.xz - wp);
+        float horizonFade = smoothstep(750.0, 2150.0, dist);
+        col = mix(col, uSkyColor * mix(0.32, 0.92, uDayMix), horizonFade * 0.65);
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
   });
-  const waterGeo = new THREE.PlaneGeometry(4400, 4400);
-  const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+  const waterGeo = new THREE.PlaneGeometry(4400, 4400, 64, 64);
+  const waterMesh = new THREE.Mesh(waterGeo, oceanMat);
   waterMesh.rotation.x = -Math.PI / 2;
   waterMesh.position.y = -0.4;
   group.add(waterMesh);
-  disposables.push(groundGeo, groundMat, waterGeo, waterMat);
+  disposables.push(groundGeo, groundMat, waterGeo, oceanMat);
 
   // Coastal concrete seawall
   const seawallMat = new THREE.MeshStandardMaterial({ color: 0x161d29, roughness: 0.85, metalness: 0.15 });
@@ -267,7 +374,8 @@ export function buildRoadNetwork(
 
   return {
     groundMat,
-    waterMat,
+    oceanMat,
+    oceanUniforms,
     waterMesh,
     seawallMat,
     nsRoadMat,
@@ -276,6 +384,11 @@ export function buildRoadNetwork(
     updateRipples: (elapsedSec: number, wetness: number) => {
       rippleUniforms.uTime.value = elapsedSec;
       rippleUniforms.uWet.value = wetness;
+    },
+    updateOcean: (elapsedSec: number, wetness: number, lightningFlash: number) => {
+      oceanUniforms.uTime.value = elapsedSec;
+      oceanUniforms.uWetness.value = wetness;
+      oceanUniforms.uLightning.value = lightningFlash;
     },
   };
 }

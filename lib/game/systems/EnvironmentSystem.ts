@@ -104,13 +104,10 @@ export class EnvironmentSystem {
   public readonly keyLight: THREE.DirectionalLight;
   public readonly hemiLight: THREE.HemisphereLight;
   public readonly rimLight: THREE.DirectionalLight;
-  public readonly cloudDome: THREE.Mesh;
-  public readonly cloudUniforms: {
-    uTime: { value: number };
-    uDayFactor: { value: number };
-    uSunsetFactor: { value: number };
-    uStormFactor: { value: number };
-  };
+  public dayFactor = 1;
+  public sunsetFactor = 0;
+  public stormFactor = 0;
+  public timeOfDayAngle = Math.PI * 0.32;
 
   public dayEnvTex: THREE.WebGLRenderTarget | null = null;
   public sunsetEnvTex: THREE.WebGLRenderTarget | null = null;
@@ -139,77 +136,9 @@ export class EnvironmentSystem {
     this.scene.fog = this.fog;
 
     this.bakeEnvMaps();
-
-    // Dynamic procedural cloud dome enclosing the horizon
-    this.cloudUniforms = {
-      uTime: { value: 0 },
-      uDayFactor: { value: initialWeather === 'day' ? 1 : 0 },
-      uSunsetFactor: { value: initialWeather === 'sunset' ? 1 : 0 },
-      uStormFactor: { value: initialWeather === 'heavy-rain' ? 1 : initialWeather === 'light-rain' ? 0.5 : 0 },
-    };
-    const cloudMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      transparent: true,
-      uniforms: this.cloudUniforms,
-      vertexShader: `
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform float uDayFactor;
-        uniform float uSunsetFactor;
-        uniform float uStormFactor;
-        varying vec3 vDir;
-
-        float hash(vec2 p) {
-          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-        }
-        float noise(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
-            f.y
-          );
-        }
-        float fbm(vec2 p) {
-          float v = 0.0;
-          float a = 0.5;
-          for (int i = 0; i < 4; i++) {
-            v += a * noise(p);
-            p *= 2.04;
-            a *= 0.5;
-          }
-          return v;
-        }
-        void main() {
-          if (vDir.y < 0.02) discard;
-          vec2 uv = vDir.xz / (vDir.y + 0.18) * 1.35 + vec2(uTime * 0.008, uTime * 0.003);
-          float c = fbm(uv);
-          float cover = smoothstep(0.46 - uStormFactor * 0.24, 0.80 - uStormFactor * 0.12, c);
-          float horizonFade = smoothstep(0.02, 0.22, vDir.y);
-
-          vec3 dayCol = mix(vec3(0.95, 0.97, 1.0), vec3(0.76, 0.84, 0.93), c);
-          vec3 sunsetCol = mix(vec3(1.0, 0.72, 0.48), vec3(0.45, 0.28, 0.42), c);
-          vec3 nightCol = mix(vec3(0.11, 0.15, 0.24), vec3(0.05, 0.07, 0.12), c);
-          vec3 col = mix(nightCol, sunsetCol, uSunsetFactor);
-          col = mix(col, dayCol, uDayFactor);
-
-          float alpha = cover * horizonFade * (0.48 + uStormFactor * 0.34);
-          gl_FragColor = vec4(col, alpha);
-        }
-      `,
-    });
-    this.cloudDome = new THREE.Mesh(new THREE.SphereGeometry(1480, 28, 16), cloudMat);
-    this.cloudDome.frustumCulled = false;
-    this.scene.add(this.cloudDome);
+    this.dayFactor = initialWeather === 'day' ? 1 : 0;
+    this.sunsetFactor = initialWeather === 'sunset' ? 1 : 0;
+    this.stormFactor = initialWeather === 'heavy-rain' ? 1 : initialWeather === 'light-rain' ? 0.5 : 0;
 
     // 3-point sunlight / sky / rim rig
     this.hemiLight = new THREE.HemisphereLight(
@@ -364,7 +293,6 @@ export class EnvironmentSystem {
 
   public setGarageMode(inGarage: boolean, bloomPass: { strength: number }): void {
     this.inGarage = inGarage;
-    this.cloudDome.visible = !inGarage;
     if (inGarage) {
       this.scene.background = new THREE.Color(0x131a29);
       this.scene.fog = new THREE.FogExp2(0x131a29, 0.011);
@@ -411,10 +339,7 @@ export class EnvironmentSystem {
     if (targetEnv) this.scene.environment = targetEnv.texture;
   }
 
-  public update(dt: number, elapsedSec: number, focusX: number, focusZ: number, bloomPass: { strength: number }): void {
-    this.cloudUniforms.uTime.value = elapsedSec;
-    this.cloudDome.position.set(focusX, 0, focusZ);
-
+  public update(dt: number, elapsedSec: number, focusX: number, focusZ: number, bloomPass: { strength: number }, dynamicCycle = false): void {
     if (this.inGarage) return;
 
     const k = 1 - Math.exp(-3.2 * dt);
@@ -453,21 +378,28 @@ export class EnvironmentSystem {
     const targetDay = this.currentWeather === 'day' ? 1 : 0;
     const targetSunset = this.currentWeather === 'sunset' ? 1 : 0;
     const targetStorm = this.currentWeather === 'heavy-rain' ? 1 : this.currentWeather === 'light-rain' ? 0.5 : 0;
-    this.cloudUniforms.uDayFactor.value = THREE.MathUtils.lerp(this.cloudUniforms.uDayFactor.value, targetDay, k);
-    this.cloudUniforms.uSunsetFactor.value = THREE.MathUtils.lerp(this.cloudUniforms.uSunsetFactor.value, targetSunset, k);
-    this.cloudUniforms.uStormFactor.value = THREE.MathUtils.lerp(this.cloudUniforms.uStormFactor.value, targetStorm, k);
+    this.dayFactor = THREE.MathUtils.lerp(this.dayFactor, targetDay, k);
+    this.sunsetFactor = THREE.MathUtils.lerp(this.sunsetFactor, targetSunset, k);
+    this.stormFactor = THREE.MathUtils.lerp(this.stormFactor, targetStorm, k);
 
     // Follow player with directional key light so shadows remain crisp everywhere
-    this.keyLight.position.set(focusX + 100, 160, focusZ + 80);
+    if (dynamicCycle) {
+      this.timeOfDayAngle = (this.timeOfDayAngle + dt * 0.025) % (Math.PI * 2);
+      const sunX = Math.cos(this.timeOfDayAngle) * 145;
+      const sunY = Math.max(48, 120 + Math.sin(this.timeOfDayAngle) * 70);
+      const sunZ = Math.sin(this.timeOfDayAngle) * 115;
+      this.keyLight.position.set(focusX + sunX, sunY, focusZ + sunZ);
+    } else {
+      this.keyLight.position.set(focusX + 100, 160, focusZ + 80);
+    }
     this.keyLight.target.position.set(focusX, 0, focusZ);
     this.keyLight.target.updateMatrixWorld();
+    void elapsedSec;
   }
 
   public dispose(): void {
     this.dayEnvTex?.dispose();
     this.sunsetEnvTex?.dispose();
     this.nightEnvTex?.dispose();
-    this.cloudDome.geometry.dispose();
-    (this.cloudDome.material as THREE.Material).dispose();
   }
 }

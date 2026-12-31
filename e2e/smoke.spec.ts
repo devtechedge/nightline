@@ -67,8 +67,9 @@ test('garage dyno curve, vinyl canvas, career, world map badges, and settings as
   await expect(page.getByTestId('world-progress-badges')).toBeVisible();
   await page.getByRole('button', { name: 'Close World Map' }).click();
 
-  // Career screen
+  // Career screen & Daily Challenge
   await page.getByRole('button', { name: 'Open Career' }).click();
+  await expect(page.getByText(/Daily Challenge/i).first()).toBeVisible();
   await expect(page.getByText(/Week 1/i).first()).toBeVisible();
   await page.getByRole('button', { name: /Close/i }).first().click();
 
@@ -90,10 +91,19 @@ test('day and night toggle updates the control label', async ({ page }) => {
   await expect(toggle).not.toHaveAttribute('aria-label', before || '');
 });
 
-test('phone viewport has no horizontal overflow', async ({ page }) => {
+test('phone viewport has no horizontal overflow and driving renders cleanly', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await expect(page.locator('[data-start="true"]')).toBeVisible({ timeout: 60_000 });
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
+  const titleOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(titleOverflow).toBeLessThanOrEqual(0);
+
+  await page.locator('[data-start="true"]').click();
+  await expect(page.getByTestId('hud-speed')).toBeVisible({ timeout: 30_000 });
+  const driveOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(driveOverflow).toBeLessThanOrEqual(0);
+  expect(errors).toEqual([]);
 });

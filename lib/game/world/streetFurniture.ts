@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ROAD_GRID_LINES, ROAD_WIDTH } from '@/lib/data/districts';
+import { getGroundHeight, ROAD_GRID_LINES, ROAD_WIDTH } from '@/lib/data/districts';
 import { createLampHaloTexture, createLightShaftTexture, createUnderglowTexture } from '@/lib/game/textures';
 import type { ColliderAABB } from '@/lib/game/physics';
 
@@ -84,32 +84,33 @@ export function buildStreetFurniture(
   for (let i = 0; i < lampPositions.length; i++) {
     const lp = lampPositions[i];
     const dir = lp.rotY === 0 ? 1 : -1;
+    const gy = getGroundHeight(lp.x, lp.z);
 
     dummy.rotation.set(0, lp.rotY, 0);
     dummy.scale.set(1, 1, 1);
-    dummy.position.set(lp.x, 4.6, lp.z);
+    dummy.position.set(lp.x, gy + 4.6, lp.z);
     dummy.updateMatrix();
     poles.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(lp.x + dir * 1.2, 9.15, lp.z);
+    dummy.position.set(lp.x + dir * 1.2, gy + 9.15, lp.z);
     dummy.rotation.set(0, 0, dir * -0.14);
     dummy.updateMatrix();
     arms.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(lp.x + dir * 2.25, 9.0, lp.z);
+    dummy.position.set(lp.x + dir * 2.25, gy + 9.0, lp.z);
     dummy.rotation.set(0, 0, 0);
     dummy.updateMatrix();
     bulbs.setMatrixAt(i, dummy.matrix);
     tmpColor.set(lp.color).multiplyScalar(1.4);
     bulbs.setColorAt(i, tmpColor);
 
-    dummy.position.set(lp.x + dir * 2.25, 8.95, lp.z);
+    dummy.position.set(lp.x + dir * 2.25, gy + 8.95, lp.z);
     dummy.updateMatrix();
     halos.setMatrixAt(i, dummy.matrix);
     tmpColor.set(lp.color);
     halos.setColorAt(i, tmpColor);
 
-    dummy.position.set(lp.x + dir * 2.4, 4.8, lp.z);
+    dummy.position.set(lp.x + dir * 2.4, gy + 4.8, lp.z);
     dummy.updateMatrix();
     shaftsA.setMatrixAt(i, dummy.matrix);
     shaftsA.setColorAt(i, tmpColor);
@@ -119,7 +120,8 @@ export function buildStreetFurniture(
     shaftsB.setMatrixAt(i, dummy.matrix);
     shaftsB.setColorAt(i, tmpColor);
 
-    dummy.position.set(lp.x + dir * 4.6, 0.044, lp.z);
+    const pgy = getGroundHeight(lp.x + dir * 4.6, lp.z);
+    dummy.position.set(lp.x + dir * 4.6, pgy + 0.044, lp.z);
     dummy.rotation.set(-Math.PI / 2, 0, 0);
     dummy.updateMatrix();
     pools.setMatrixAt(i, dummy.matrix);
@@ -150,7 +152,7 @@ export function buildStreetFurniture(
   const bollards = new THREE.InstancedMesh(bollardGeo, bollardMat, bollardCoords.length);
   for (let i = 0; i < bollardCoords.length; i++) {
     const [bx, bz] = bollardCoords[i];
-    dummy.position.set(bx, 0.65, bz);
+    dummy.position.set(bx, getGroundHeight(bx, bz) + 0.65, bz);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
@@ -184,15 +186,16 @@ export function buildStreetFurniture(
   const shelterAds = new THREE.InstancedMesh(saGeo, shelterAdMat, shelterCoords.length);
   for (let i = 0; i < shelterCoords.length; i++) {
     const sh = shelterCoords[i];
+    const gy = getGroundHeight(sh.x, sh.z);
     dummy.rotation.set(0, sh.rotY, 0);
     dummy.scale.set(1, 1, 1);
-    dummy.position.set(sh.x, 2.95, sh.z);
+    dummy.position.set(sh.x, gy + 2.95, sh.z);
     dummy.updateMatrix();
     shelterRoofs.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(sh.x, 1.5, sh.z);
+    dummy.position.set(sh.x, gy + 1.5, sh.z);
     dummy.updateMatrix();
     shelterBacks.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(sh.x + (sh.rotY > 0 ? -0.4 : 0.4), 1.55, sh.z);
+    dummy.position.set(sh.x + (sh.rotY > 0 ? -0.4 : 0.4), gy + 1.55, sh.z);
     dummy.updateMatrix();
     shelterAds.setMatrixAt(i, dummy.matrix);
   }
@@ -217,16 +220,18 @@ export function buildStreetFurniture(
   for (let i = 0; i < shelterCoords.length; i++) {
     const sh = shelterCoords[i];
     const sideOff = sh.rotY > 0 ? 1 : -1;
+    const gyB = getGroundHeight(sh.x + sideOff * 0.2, sh.z + 4.0);
+    const gyBin = getGroundHeight(sh.x + sideOff * 0.15, sh.z - 4.0);
     dummy.rotation.set(0, sh.rotY, 0);
     dummy.scale.set(1, 1, 1);
-    dummy.position.set(sh.x + sideOff * 0.2, 0.68, sh.z + 4.0);
+    dummy.position.set(sh.x + sideOff * 0.2, gyB + 0.68, sh.z + 4.0);
     dummy.updateMatrix();
     benches.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(sh.x - sideOff * 0.05, 0.96, sh.z + 4.0);
+    dummy.position.set(sh.x - sideOff * 0.05, gyB + 0.96, sh.z + 4.0);
     dummy.updateMatrix();
     benchBacks.setMatrixAt(i, dummy.matrix);
     dummy.rotation.set(0, 0, 0);
-    dummy.position.set(sh.x + sideOff * 0.15, 0.72, sh.z - 4.0);
+    dummy.position.set(sh.x + sideOff * 0.15, gyBin + 0.72, sh.z - 4.0);
     dummy.updateMatrix();
     bins.setMatrixAt(i, dummy.matrix);
   }
@@ -247,12 +252,13 @@ export function buildStreetFurniture(
   const hydrantCaps = new THREE.InstancedMesh(hydrantCapGeo, hydrantMat, hydrantCoords.length);
   for (let i = 0; i < hydrantCoords.length; i++) {
     const [hx, hz] = hydrantCoords[i];
+    const gy = getGroundHeight(hx, hz);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
-    dummy.position.set(hx, 0.68, hz);
+    dummy.position.set(hx, gy + 0.68, hz);
     dummy.updateMatrix();
     hydrants.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(hx, 1.12, hz);
+    dummy.position.set(hx, gy + 1.12, hz);
     dummy.updateMatrix();
     hydrantCaps.setMatrixAt(i, dummy.matrix);
   }

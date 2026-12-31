@@ -69,6 +69,8 @@ export type PoliceState =
 
 export type CameraMode = 'chase' | 'close-chase' | 'hood' | 'cockpit' | 'bumper' | 'replay';
 
+export type ReplayCameraPreset = CameraMode | 'trackside' | 'helicopter' | 'orbit';
+
 export type SurfaceType =
   | 'dry-asphalt'
   | 'wet-tarmac'
@@ -175,6 +177,7 @@ export interface VehicleHandlingProfile {
   engineFreqBase: number;
   engineHarmonic: number;
   cylinders: number;
+  isElectric?: boolean;
 }
 
 export interface VehicleSpec {
@@ -215,10 +218,21 @@ export interface ComputedVehicleStats {
   shiftTime: number;
 }
 
+export interface TuningSettings {
+  finalDrive: number; // 0.85..1.18 (shorter accel vs taller top speed)
+  suspensionStiffness: number; // 0.7..1.4
+  brakeBias: number; // 0.35..0.75 (front bias)
+  tirePressure: number; // 0.75..1.25 (lower = grip, higher = drift slip)
+  diffLock: number; // 0.2..1.0 (open vs locked drift)
+  downforce: number; // 0.0..1.0 (wing drag vs high-speed grip)
+  nosBurnRate: number; // 0.7..1.4 (endurance vs punch)
+}
+
 export interface OwnedVehicleState {
   vehicleId: string;
   upgrades: UpgradeLevels;
   customization: VehicleCustomization;
+  tuning?: TuningSettings;
   wins: number;
   distanceKm: number;
 }
@@ -379,6 +393,11 @@ export interface VehiclePhysicsState {
   brakeHeat?: number; // 0..1 rotor glow intensity under hard braking
   lastDriftDir?: -1 | 0 | 1;
   driftTransitions?: number; // manji left-right transition counter in current chain
+  terrainPitch?: number; // 4-corner terrain slope pitch (radians)
+  terrainRoll?: number; // 4-corner terrain camber roll (radians)
+  wheelTemps?: [number, number, number, number]; // FL, FR, RL, RR (0..1)
+  wheelWear?: [number, number, number, number]; // FL, FR, RL, RR (0..1)
+  puncturedSide?: -1 | 0 | 1; // asymmetric pull on spike blowout
 }
 
 export interface PoliceUnitState {
@@ -542,6 +561,11 @@ export interface GhostFrame {
   heading: number;
 }
 
+export interface ReplayTimelineMarker {
+  progress: number; // 0..1
+  kind: 'drift' | 'nos' | 'brake';
+}
+
 export interface ReplayHudState {
   active: boolean;
   playing: boolean;
@@ -550,7 +574,8 @@ export interface ReplayHudState {
   durationSec: number;
   currentSec: number;
   frameCount: number;
-  cameraPreset: CameraMode;
+  cameraPreset: ReplayCameraPreset;
+  markers?: ReplayTimelineMarker[];
 }
 
 export interface PhotoModeState {
@@ -672,6 +697,7 @@ export interface GameSettings {
   rubberBanding?: boolean;
   radioEnabled?: boolean;
   aiRadioEnabled?: boolean;
+  dynamicTimeCycle?: boolean;
   keyBindings: Record<
     'throttle' | 'brake' | 'left' | 'right' | 'handbrake' | 'nitrous' | 'camera' | 'reset',
     string
@@ -709,6 +735,23 @@ export interface WorldProgress {
   discoveredDistrictIds: DistrictId[];
 }
 
+export type DailyMedal = 'none' | 'bronze' | 'silver' | 'gold';
+
+export interface DailyChallengeRecord {
+  date: string;
+  eventId: string;
+  medal: DailyMedal;
+  bestTimeSec?: number;
+  bestScore?: number;
+}
+
+export interface DailyChallengeState {
+  streak: number;
+  bestStreak: number;
+  lastCompletedDate: string | null;
+  history: Record<string, DailyChallengeRecord>;
+}
+
 export interface SaveDataV1 {
   version: 1;
   playerName: string;
@@ -721,5 +764,6 @@ export interface SaveDataV1 {
   stats: PlayerStats;
   settings: GameSettings;
   worldProgress?: WorldProgress;
+  dailyChallenge?: DailyChallengeState;
   savedAt: string;
 }

@@ -33,10 +33,15 @@ export class PursuitDirector {
   private readonly spikeMeshes = new Map<string, THREE.Group>();
   private readonly roadblockMeshes = new Map<string, { group: THREE.Group; gapBoard: THREE.Mesh; beacons: THREE.MeshBasicMaterial[] }>();
   private readonly chopperGroup: THREE.Group;
-  private readonly chopperRotor: THREE.Mesh;
+  private readonly chopperRotor: THREE.Group;
+  private readonly chopperTailRotor: THREE.Mesh;
+  private readonly chopperStrobeWhite: THREE.MeshBasicMaterial;
+  private readonly chopperSpotlight: THREE.Mesh;
   private readonly chopperConeMat: THREE.MeshBasicMaterial;
   private readonly chopperPoolMat: THREE.MeshBasicMaterial;
   private readonly chopperPool: THREE.Mesh;
+  private readonly chopperWashRing: THREE.Mesh;
+  private readonly chopperWashMat: THREE.MeshBasicMaterial;
   private readonly spikeBeaconMats = new Map<string, THREE.MeshBasicMaterial[]>();
   private weather: WeatherMode;
 
@@ -45,20 +50,71 @@ export class PursuitDirector {
     this.weather = weather;
 
     this.chopperGroup = new THREE.Group();
-    const hull = new THREE.Mesh(
-      new THREE.BoxGeometry(2.4, 1.5, 5.2),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.75 }),
-    );
-    const tail = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 0.65, 5.5),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.7 }),
-    );
-    tail.position.set(0, 0.2, 4.8);
-    this.chopperRotor = new THREE.Mesh(
-      new THREE.BoxGeometry(9.5, 0.12, 0.42),
-      new THREE.MeshBasicMaterial({ color: 0x94a3b8 }),
-    );
-    this.chopperRotor.position.set(0, 1.15, 0);
+    const hullMat = new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.28, metalness: 0.82 });
+    const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4, metalness: 0.4 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.08, metalness: 0.9, transparent: true, opacity: 0.62 });
+    const skidMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.7 });
+
+    // Sculpted fuselage + nose canopy
+    const fuselage = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.45, 4.4), hullMat);
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.05, 1.8), hullMat);
+    nose.position.set(0, -0.18, -2.5);
+    nose.rotation.x = 0.24;
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.92, 2.35), glassMat);
+    canopy.position.set(0, 0.28, -1.65);
+    canopy.rotation.x = 0.28;
+    const policeStripe = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.22, 3.6), stripeMat);
+    policeStripe.position.set(0, -0.08, -0.1);
+
+    // Tapered tail boom + vertical stabilizer + horizontal tailplane
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.62, 5.4), hullMat);
+    tail.position.set(0, 0.25, 4.4);
+    const vFin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.75, 1.15), hullMat);
+    vFin.position.set(0, 0.85, 6.8);
+    vFin.rotation.x = -0.22;
+    const hFin = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.14, 0.68), hullMat);
+    hFin.position.set(0, 0.25, 6.2);
+
+    // Twin landing skids & cross-struts
+    for (const side of [-1, 1]) {
+      const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4.8, 8), skidMat);
+      skid.rotation.x = Math.PI / 2;
+      skid.position.set(side * 1.15, -1.2, -0.35);
+      this.chopperGroup.add(skid);
+      for (const z of [-1.4, 0.85]) {
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.95, 6), skidMat);
+        strut.position.set(side * 0.92, -0.82, z);
+        strut.rotation.z = side * -0.45;
+        this.chopperGroup.add(strut);
+      }
+    }
+
+    // Main rotor mast + crossed blades
+    this.chopperRotor = new THREE.Group();
+    this.chopperRotor.position.set(0, 1.18, -0.2);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.65, 8), skidMat);
+    mast.position.y = -0.2;
+    const bladeMat = new THREE.MeshBasicMaterial({ color: 0xcbd5e1 });
+    const bladeA = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.09, 0.36), bladeMat);
+    const bladeB = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.09, 11.2), bladeMat);
+    this.chopperRotor.add(mast, bladeA, bladeB);
+
+    // Tail rotor
+    this.chopperTailRotor = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.0, 0.24), bladeMat);
+    this.chopperTailRotor.position.set(0.36, 0.95, 6.9);
+
+    // Aviation nav strobes (port red, starboard green, tail white)
+    const navRed = new THREE.Mesh(new THREE.SphereGeometry(0.16, 6, 6), new THREE.MeshBasicMaterial({ color: 0xf43f5e }));
+    navRed.position.set(-1.3, 0.25, 0.2);
+    const navGreen = new THREE.Mesh(new THREE.SphereGeometry(0.16, 6, 6), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+    navGreen.position.set(1.3, 0.25, 0.2);
+    this.chopperStrobeWhite = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    const navTail = new THREE.Mesh(new THREE.SphereGeometry(0.18, 6, 6), this.chopperStrobeWhite);
+    navTail.position.set(0, 1.78, 7.0);
+
+    // Gimbal searchlight housing + volumetric beam cone
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), new THREE.MeshBasicMaterial({ color: 0xe0f2fe }));
+    lamp.position.set(0, -0.78, -2.55);
     this.chopperConeMat = new THREE.MeshBasicMaterial({
       color: 0xe0f2fe,
       transparent: true,
@@ -66,12 +122,28 @@ export class PursuitDirector {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const spotlightCone = new THREE.Mesh(
-      new THREE.ConeGeometry(12, 44, 16, 1, true),
+    this.chopperSpotlight = new THREE.Mesh(
+      new THREE.ConeGeometry(12, 44, 18, 1, true),
       this.chopperConeMat,
     );
-    spotlightCone.position.set(0, -22, -2);
-    this.chopperGroup.add(hull, tail, this.chopperRotor, spotlightCone);
+    this.chopperSpotlight.position.set(0, -22, -2.8);
+
+    this.chopperGroup.add(
+      fuselage,
+      nose,
+      canopy,
+      policeStripe,
+      tail,
+      vFin,
+      hFin,
+      this.chopperRotor,
+      this.chopperTailRotor,
+      navRed,
+      navGreen,
+      navTail,
+      lamp,
+      this.chopperSpotlight,
+    );
     this.chopperGroup.visible = false;
     this.scene.add(this.chopperGroup);
 
@@ -86,6 +158,18 @@ export class PursuitDirector {
     this.chopperPool.position.y = 0.08;
     this.chopperPool.visible = false;
     this.scene.add(this.chopperPool);
+
+    this.chopperWashMat = new THREE.MeshBasicMaterial({
+      color: 0xcbd5e1,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+    });
+    this.chopperWashRing = new THREE.Mesh(new THREE.RingGeometry(4.5, 8.2, 24), this.chopperWashMat);
+    this.chopperWashRing.rotation.x = -Math.PI / 2;
+    this.chopperWashRing.position.y = 0.12;
+    this.chopperWashRing.visible = false;
+    this.scene.add(this.chopperWashRing);
   }
 
   public resetWithHeat(heatDelta: number): void {
@@ -170,17 +254,35 @@ export class PursuitDirector {
         this.state.overallState === 'search' ||
         this.state.overallState === 'lost' ||
         this.state.overallState === 'cooldown';
+      const bob = Math.sin(elapsedSec * 2.2) * 0.65;
       this.chopperGroup.visible = true;
-      this.chopperGroup.position.set(cx, 38, cz);
+      this.chopperGroup.position.set(cx, 38 + bob, cz);
       this.chopperGroup.rotation.y = ch;
-      this.chopperRotor.rotation.y += 0.45;
-      this.chopperConeMat.opacity = searching ? 0.08 : 0.18;
+      this.chopperGroup.rotation.x = -0.11; // subtle forward flight pitch
+      this.chopperRotor.rotation.y += 0.58;
+      this.chopperTailRotor.rotation.x += 0.92;
+      this.chopperStrobeWhite.color.setHex(Math.sin(elapsedSec * 12) > 0.65 ? 0xffffff : 0x334155);
+      this.chopperConeMat.opacity = searching ? 0.08 : 0.19;
+      this.chopperSpotlight.rotation.z = searching ? Math.sin(elapsedSec * 1.4) * 0.18 : 0;
+
+      const gy = getGroundHeight(cx, cz);
       this.chopperPool.visible = true;
-      this.chopperPool.position.set(cx - Math.sin(ch) * 2, 0.08, cz - Math.cos(ch) * 2);
+      const sweepOffset = searching ? Math.sin(elapsedSec * 1.4) * 6 : 0;
+      const poolX = cx - Math.sin(ch) * 2.4 + Math.cos(ch) * sweepOffset;
+      const poolZ = cz - Math.cos(ch) * 2.4 - Math.sin(ch) * sweepOffset;
+      this.chopperPool.position.set(poolX, Math.max(gy, getGroundHeight(poolX, poolZ)) + 0.08, poolZ);
       this.chopperPoolMat.opacity = searching ? 0.09 : 0.24;
+
+      const washPulse = (elapsedSec * 1.8) % 1;
+      this.chopperWashRing.visible = true;
+      this.chopperWashRing.position.set(cx, gy + 0.12, cz);
+      const washScale = 0.75 + washPulse * 0.95;
+      this.chopperWashRing.scale.set(washScale, washScale, 1);
+      this.chopperWashMat.opacity = (1 - washPulse) * (this.weather === 'light-rain' || this.weather === 'heavy-rain' ? 0.22 : 0.1);
     } else {
       this.chopperGroup.visible = false;
       this.chopperPool.visible = false;
+      this.chopperWashRing.visible = false;
     }
 
     const activeStrips = this.state.spikeStrips ?? [];
@@ -328,5 +430,7 @@ export class PursuitDirector {
     disposeObjectTree(this.chopperGroup);
     this.scene.remove(this.chopperPool);
     disposeObjectTree(this.chopperPool);
+    this.scene.remove(this.chopperWashRing);
+    disposeObjectTree(this.chopperWashRing);
   }
 }

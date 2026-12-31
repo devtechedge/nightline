@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { valueNoise1D } from '@/lib/game/rng';
 import { segmentIntersectsAABB } from '@/lib/game/police';
 import type { ColliderAABB } from '@/lib/game/physics';
-import type { CameraMode, VehiclePhysicsState } from '@/lib/game/types';
+import type { CameraMode, ReplayCameraPreset, VehiclePhysicsState } from '@/lib/game/types';
 
 const _targetPos = new THREE.Vector3();
 const _targetLook = new THREE.Vector3();
@@ -62,6 +62,22 @@ export class CameraSystem {
     this.camera.lookAt(carX - rightX * 0.4, 1.05, carZ - rightZ * 0.4);
     this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 50, 4, dt);
     this.camera.updateProjectionMatrix();
+  }
+
+  public setGarageCameraPreset(preset: 'standard' | 'low' | 'detail'): void {
+    if (preset === 'low') {
+      this.garageYaw = 2.25;
+      this.garagePitch = 0.09;
+      this.garageDist = 6.9;
+    } else if (preset === 'detail') {
+      this.garageYaw = 1.65;
+      this.garagePitch = 0.16;
+      this.garageDist = 4.9;
+    } else {
+      this.garageYaw = 2.45;
+      this.garagePitch = 0.24;
+      this.garageDist = 8.4;
+    }
   }
 
   public updateGarage(dt: number, isDragging: boolean): void {
@@ -144,7 +160,7 @@ export class CameraSystem {
     elapsedSec: number,
     p: VehiclePhysicsState,
     shakeScale: number,
-    overrideMode?: CameraMode,
+    overrideMode?: ReplayCameraPreset,
     colliders?: readonly ColliderAABB[],
     lookBack = false,
   ): void {
@@ -221,13 +237,32 @@ export class CameraSystem {
     } else if (mode === 'bumper') {
       this.camera.position.set(p.x + fwdX * 2.1, p.y + 0.62, p.z + fwdZ * 2.1);
       this.camera.lookAt(p.x + fwdX * 32, p.y + 0.55, p.z + fwdZ * 32);
+    } else if (mode === 'trackside') {
+      // Sweeping low-angle broadcast TV camera anchored along the car's forward corridor
+      const anchorX = Math.round(p.x / 52) * 52 + 16;
+      const anchorZ = Math.round(p.z / 52) * 52 - 14;
+      _targetPos.set(anchorX, p.y + 2.1, anchorZ);
+      this.camPos.lerp(_targetPos, 1 - Math.exp(-3.2 * dt));
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(p.x, p.y + 0.9, p.z);
+    } else if (mode === 'helicopter') {
+      // High-altitude news chopper tracking shot with gentle circular drift
+      const drift = elapsedSec * 0.28;
+      _targetPos.set(
+        p.x + Math.sin(drift) * 20,
+        p.y + 18 + Math.sin(elapsedSec * 0.7) * 1.6,
+        p.z + Math.cos(drift) * 20,
+      );
+      this.camPos.lerp(_targetPos, 1 - Math.exp(-2.8 * dt));
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(p.x + fwdX * 4, p.y + 0.8, p.z + fwdZ * 4);
     } else {
-      // Dynamic cinematic replay orbit
+      // Dynamic cinematic replay / orbit showcase
       const a = elapsedSec * 0.55;
-      const dist = 9.5 + Math.sin(elapsedSec * 0.35) * 2.2;
+      const dist = mode === 'orbit' ? 7.8 : 9.5 + Math.sin(elapsedSec * 0.35) * 2.2;
       this.camera.position.set(
         p.x + Math.sin(a) * dist,
-        p.y + 3.6 + Math.cos(elapsedSec * 0.4) * 1.1,
+        p.y + (mode === 'orbit' ? 2.6 : 3.6) + Math.cos(elapsedSec * 0.4) * (mode === 'orbit' ? 0.5 : 1.1),
         p.z + Math.cos(a) * dist,
       );
       this.camera.lookAt(p.x, p.y + 1.05, p.z);
